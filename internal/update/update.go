@@ -30,6 +30,10 @@ const (
 	files      = "https://raw.githubusercontent.com/TechnoRed2026/HeroContainer/dist/"
 	branch     = "refs/heads/dist"
 	installer  = "HeroContainer-Setup.exe"
+
+	// Naming the owner tells git's sign-in helper which account to use when it
+	// knows several; without a name it would have to ask.
+	named = "https://TechnoRed2026@github.com/TechnoRed2026/HeroContainer.git"
 )
 
 // Manifest is update.json.
@@ -101,6 +105,7 @@ type Updater struct {
 	mu     sync.Mutex
 	busy   bool
 	failed string
+	from   string // the address that worked; only used while busy
 }
 
 // New returns the updater for this program.
@@ -108,14 +113,26 @@ func New(dir, current string, web *download.Client) *Updater {
 	return &Updater{Dir: dir, Current: current, Web: web, Git: runGit}
 }
 
+// ErrSignIn means that git could not sign in to GitHub by itself.
+var ErrSignIn = errors.New("GitHub needs you to sign in once. Press Check now")
+
+type mayAsk struct{}
+
+// MayAsk allows git to open its sign-in window, for a check the user asked for.
+func MayAsk(ctx context.Context) context.Context { return context.WithValue(ctx, mayAsk{}, true) }
+
 func runGit(ctx context.Context, w io.Writer, args ...string) error {
 	git, err := exec.LookPath("git")
 	if err != nil {
 		return errors.New("the repository is private and Git is not installed, so updates cannot be fetched")
 	}
 	cmd := exec.CommandContext(ctx, git, args...)
-	// It runs in the background, so it must never ask for a password.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never")
+	// There is no terminal to type into. The sign-in window may only open when
+	// the user is there and asked for it.
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if ask, _ := ctx.Value(mayAsk{}).(bool); !ask {
+		cmd.Env = append(cmd.Env, "GCM_INTERACTIVE=never")
+	}
 	quiet(cmd)
 	var problem bytes.Buffer
 	cmd.Stdout, cmd.Stderr = w, &problem
@@ -124,11 +141,14 @@ func runGit(ctx context.Context, w io.Writer, args ...string) error {
 			return ctx.Err()
 		}
 		text := strings.TrimSpace(problem.String())
-		if strings.Contains(text, "could not read Username") || strings.Contains(text, "Authentication failed") || strings.Contains(text, "not found") {
-			return errors.New("Git is not signed in to GitHub on this PC, so updates cannot be fetched")
-		}
 		lines := strings.Split(text, "\n")
-		return fmt.Errorf("git: %s", lines[len(lines)-1])
+		said := strings.TrimSpace(lines[len(lines)-1])
+		for _, sign := range []string{"could not read Username", "could not read Password", "Authentication failed", "epository not found", "/' not found", "Cannot prompt"} {
+			if strings.Contains(text, sign) {
+				return fmt.Errorf("%w (git says: %s)", ErrSignIn, said)
+			}
+		}
+		return fmt.Errorf("git says: %s", said)
 	}
 	return nil
 }
@@ -245,7 +265,19 @@ func (u *Updater) latest(ctx context.Context, s saved) (m Manifest, commit strin
 	data, err := u.Web.Bytes(ctx, files+"update.json")
 	if download.IsNotFound(err) { // private
 		var out bytes.Buffer
-		if err := u.Git(ctx, &out, "ls-remote", repository, branch); err != nil {
+		// First without a window, with whatever sign-in works.
+		silent := context.WithValue(ctx, mayAsk{}, false)
+		for _, u.from = range []string{repository, named} {
+			out.Reset()
+			if err = u.Git(silent, &out, "ls-remote", u.from, branch); !errors.Is(err, ErrSignIn) {
+				break
+			}
+		}
+		if ask, _ := ctx.Value(mayAsk{}).(bool); ask && errors.Is(err, ErrSignIn) {
+			out.Reset()
+			err = u.Git(ctx, &out, "ls-remote", u.from, branch)
+		}
+		if err != nil {
 			return m, "", err
 		}
 		commit, _, _ = strings.Cut(strings.TrimSpace(out.String()), "\t")
@@ -286,7 +318,7 @@ func (u *Updater) fromGit(ctx context.Context, commit, name string, w io.Writer)
 		return err
 	}
 	// blob:none leaves the installer out until it is asked for.
-	if err := u.Git(ctx, io.Discard, "-C", dir, "remote", "add", "origin", repository); err != nil {
+	if err := u.Git(ctx, io.Discard, "-C", dir, "remote", "add", "origin", u.from); err != nil {
 		return err
 	}
 	if err := u.Git(ctx, io.Discard, "-C", dir, "fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", "origin", branch); err != nil {

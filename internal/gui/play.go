@@ -20,6 +20,7 @@ import (
 	"herocontainer/internal/minecraft"
 	"herocontainer/internal/profile"
 	"herocontainer/internal/store"
+	"herocontainer/internal/update"
 )
 
 // job is something that takes a while: installing, starting, adding a modpack.
@@ -596,7 +597,7 @@ func (a *App) launcherCall(method string, r request) (any, error) {
 		if a.Updates == nil {
 			return nil, errors.New("this copy cannot update itself")
 		}
-		if err := a.Updates.Check(ctx); err != nil {
+		if err := a.Updates.Check(update.MayAsk(ctx)); err != nil {
 			return nil, err
 		}
 		return a.Updates.Status(), nil

@@ -1,6 +1,6 @@
 <img src="assets/icon.png" width="96" alt="">
 
-# HeroContainer 0.9.1
+# HeroContainer 0.9.2
 
 A Minecraft Java launcher that runs the game and its mods inside a Windows AppContainer
 sandbox. It downloads Minecraft, Java and the mod loader itself, and finds mods, modpacks,
@@ -42,7 +42,8 @@ background, checks its checksum and installs it the next time it opens. **Restar
 does it at once. Never while a game is running. Turn it off under **Settings > Updates**.
 
 While the repository is private, updates come through Git with the sign-in Git has stored;
-HeroContainer does not see it. `scripts\update.bat` in a clone does the same by hand.
+HeroContainer does not see it. If GitHub needs you to sign in, **Check now** opens Git's own
+sign-in window; the background check never does. `scripts\update.bat` in a clone does the same by hand.
 
 The window uses the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally have.
 Without it, games are still protected.

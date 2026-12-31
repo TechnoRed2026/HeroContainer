@@ -140,3 +140,39 @@ func TestPrivateUpdate(t *testing.T) {
 		t.Fatal("a failed look keeps the waiting update and says why")
 	}
 }
+
+func TestSignIn(t *testing.T) {
+	u, _ := newUpdater(t)
+	var asked []string
+	windows, signedIn := 0, false
+	u.Git = func(ctx context.Context, w io.Writer, args ...string) error {
+		asked = append(asked, args[1])
+		if ask, _ := ctx.Value(mayAsk{}).(bool); ask {
+			windows++
+			signedIn = true
+		}
+		if !signedIn {
+			return ErrSignIn
+		}
+		return nil // signed in, and no dist branch yet
+	}
+	if err := u.Check(context.Background()); !errors.Is(err, ErrSignIn) || windows != 0 {
+		t.Fatal("the background check must not open a window", err, windows)
+	}
+	if len(asked) != 2 || asked[0] != repository || asked[1] != named {
+		t.Fatal(asked)
+	}
+	if err := u.Check(MayAsk(context.Background())); err == nil || !strings.Contains(err.Error(), "published") || windows != 1 {
+		t.Fatal(err, windows)
+	}
+}
+
+func TestGitMessages(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip(err)
+	}
+	err := runGit(context.Background(), io.Discard, "ls-remote", "file:///nowhere/at/all")
+	if err == nil || errors.Is(err, ErrSignIn) {
+		t.Fatal("any problem was called a sign-in problem:", err)
+	}
+}
