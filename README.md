@@ -103,7 +103,8 @@ instances are shown and the window is open, it warns you about that.
 The same features in a terminal, in `%LOCALAPPDATA%\Programs\HeroContainer`:
 
 ```
-herocontainer.exe                                  menu
+herocontainer.exe                                  open the window
+herocontainer.exe menu                             menu in the terminal
 herocontainer.exe list                             your instances
 herocontainer.exe play --instance "Vanilla"        download what is missing and start it
 herocontainer.exe install --instance "Vanilla"     only download what is missing
@@ -258,6 +259,9 @@ Go 1.26 or newer:
     go test ./...
 
 The build writes `dist\HeroContainer-Setup.exe`, with the three programs inside it.
+
+Plain `go build` makes only `herocontainer.exe`, the terminal program. For everything, with the
+window, use `scripts\get.ps1 -FromSource` or the build script above.
 
 To publish a version: raise `internal/version`, commit, and run `scripts/release.sh "What is new"`.
 It tests, builds and replaces the `dist` branch, from which every copy updates itself.

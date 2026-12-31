@@ -27,7 +27,8 @@ const version = appversion.Number
 
 const usage = `HeroContainer ` + version + `
 
-  herocontainer                          open the menu
+  herocontainer                          open the window
+  herocontainer menu                     open the menu in this terminal
   herocontainer list                     your instances
   herocontainer play --instance <name>   download what is missing and start the game
   herocontainer install --instance <name>  only download what is missing
@@ -164,7 +165,7 @@ func (f flags) valid() bool {
 		if f.instance == "" {
 			return false
 		}
-	case "list", "setup", "status", "stop", "cleanup", "selftest", "version", "help":
+	case "menu", "list", "setup", "status", "stop", "cleanup", "selftest", "version", "help":
 	default:
 		return false
 	}
@@ -185,7 +186,7 @@ func (f flags) valid() bool {
 	case command == "run":
 		return f.instance != "" && f.dryRun // a real launch gets its Java from Modrinth
 	}
-	return command == "" || command == "selftest" || command == "init"
+	return command == "menu" || command == "selftest" || command == "init"
 }
 
 func run(ctx context.Context, args []string, out, errOut io.Writer) int {
@@ -218,6 +219,12 @@ func execute(ctx context.Context, f flags, out, errOut io.Writer) error {
 	case "version":
 		fmt.Fprintln(out, version)
 		return nil
+	case "":
+		if exe := windowProgram(); exe != "" {
+			return openWindow(exe)
+		}
+		fmt.Fprintln(errOut, "The window (HeroContainerApp.exe) is not installed, so this is the terminal menu.")
+		command = "menu"
 	case "help":
 		fmt.Fprint(out, usage)
 		return nil
@@ -250,7 +257,7 @@ func execute(ctx context.Context, f flags, out, errOut io.Writer) error {
 		return err
 	}
 	switch command {
-	case "":
+	case "menu":
 		selftest.JavaPath = f.java
 		return tui.Run(version, l)
 	case "play", "install":
