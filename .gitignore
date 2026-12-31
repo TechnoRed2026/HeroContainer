@@ -1,0 +1,4 @@
+/dist/
+*.exe
+/cmd/setup/payload/*
+!/cmd/setup/payload/README.txt
