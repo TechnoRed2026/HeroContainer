@@ -15,16 +15,24 @@ and the window's pages in a browser with made-up data.
 
 ## Install
 
-Paste this one line into **PowerShell** on Windows:
+Paste this into **PowerShell** on Windows:
 
 ```powershell
-& { $ErrorActionPreference='Stop'; if (!(Get-Command git -EA 0)) { winget install -e --id Git.Git }; if (!(Get-Command go -EA 0)) { winget install -e --id GoLang.Go }; $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); $h = "$env:TEMP\HeroContainer-$(Get-Random)"; git clone --depth 1 https://github.com/TechnoRed2026/HeroContainer.git $h; if ($LASTEXITCODE) { throw 'Download failed' }; powershell -NoProfile -ExecutionPolicy Bypass -File "$h\scripts\build.ps1"; if ($LASTEXITCODE) { throw 'Build failed' }; if ((Start-Process "$h\dist\HeroContainer-Setup.exe" /S -Wait -PassThru).ExitCode) { throw 'Install failed' }; Remove-Item $h -Recurse -Force; Start-Process "$env:LOCALAPPDATA\Programs\HeroContainer\HeroContainerApp.exe" }
+irm https://raw.githubusercontent.com/TechnoRed2026/HeroContainer/main/scripts/get.ps1 | iex
 ```
 
-It installs Git and Go with `winget` if they are missing (Windows may ask you to approve),
-downloads the source, builds it, installs HeroContainer for your user and opens it. Run the
-same line again to update. While this repository is private, Git asks you to sign in to GitHub
-the first time.
+It installs Git and Go with `winget` if they are missing, keeps the source in
+`%LOCALAPPDATA%\HeroContainer\src`, builds it, installs HeroContainer for your user and opens it.
+Run the same line again to update.
+
+The line above needs a **public** repository. While it is private, use this instead (needs Git
+and Go, and Git asks you to sign in to GitHub):
+
+```powershell
+git clone https://github.com/TechnoRed2026/HeroContainer.git "$env:LOCALAPPDATA\HeroContainer\src"; & "$env:LOCALAPPDATA\HeroContainer\src\scripts\install.bat"
+```
+
+From a clone you can also double-click `scripts\install.bat`, and `scripts\update.bat` later.
 
 HeroContainer goes to `%LOCALAPPDATA%\Programs\HeroContainer`, with a Start menu entry and an
 entry under Windows' "Installed apps". HeroContainer itself needs no admin rights. Windows 10
