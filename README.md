@@ -29,6 +29,16 @@ installs without a window.
 The window uses the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally have.
 Without it, setup asks with plain dialogs and games are still protected.
 
+### Or install from the source with one command (Git Bash)
+
+You need [Git for Windows](https://git-scm.com/download/win), which includes Git Bash:
+
+    git clone https://github.com/TechnoRed2026/HeroContainer.git && bash HeroContainer/install.sh
+
+It offers to install Go with `winget` if you do not have it, builds the installer from the
+source and runs it. To update later: `bash HeroContainer/install.sh --update`. Other options:
+`--silent` (no window), `--build-only`, `--yes`, `--help`.
+
 ## One step in Modrinth
 
 HeroContainer does not change Modrinth's settings or read its database, so you do this once:
