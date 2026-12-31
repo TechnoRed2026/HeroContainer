@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"herocontainer/internal/selftest"
+	"herocontainer/internal/update"
 )
 
 // Host does for the page what only Windows can.
@@ -96,6 +97,43 @@ func (Host) OpenPage(address string) error {
 		return errors.New("not a website")
 	}
 	return shellExecute("open", address)
+}
+
+// StartUpdate opens a console that brings the source up to date, builds it and
+// installs it. It needs git and Go, like the first install.
+func (Host) StartUpdate() error {
+	for _, tool := range []string{"git", "go"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return fmt.Errorf("%s was not found; install it, sign out of Windows and in again, and retry", tool)
+		}
+	}
+	src := os.Getenv("HEROCONTAINER_SRC")
+	if src == "" {
+		local := os.Getenv("LOCALAPPDATA")
+		if local == "" {
+			return errors.New("LOCALAPPDATA is not set")
+		}
+		src = filepath.Join(local, "HeroContainer", "src")
+	}
+	_, err := os.Stat(filepath.Join(src, ".git"))
+	line, err2 := update.Command(src, err == nil)
+	if err2 != nil {
+		return err2
+	}
+	if err := os.MkdirAll(filepath.Dir(src), 0o700); err != nil {
+		return err
+	}
+	// The console closes by itself on success; the scripts must not wait for a key.
+	os.Setenv("HEROCONTAINER_NOPAUSE", "1")
+	// ShellExecute gives the console real input and output, which exec does not
+	// from a program without a console of its own.
+	verb, _ := windows.UTF16PtrFromString("open")
+	file, _ := windows.UTF16PtrFromString(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"))
+	args, err := windows.UTF16PtrFromString(line)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, verb, file, args, nil, windows.SW_SHOWNORMAL)
 }
 
 // Start runs herocontainer.exe, which does the installing and the launching. It

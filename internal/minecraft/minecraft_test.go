@@ -25,7 +25,7 @@ func newInstaller(t *testing.T) (*Installer, *fakeweb.Web) {
 
 func command(t *testing.T, g *Game) []string {
 	t.Helper()
-	args, err := g.Command(Start{Player: Player{Name: "Alex", Token: "${classpath}", Demo: true}, GameDir: "/game", Natives: "/natives", Memory: 2048})
+	args, err := g.Command(Start{Player: Player{Name: "Alex", Token: "${classpath}"}, GameDir: "/game", Natives: "/natives", Memory: 2048})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestFabric(t *testing.T) {
 		strings.Contains(cp, "asm-9.6.jar") || strings.Contains(cp, "mac-1") || !strings.HasSuffix(cp, "1.21.4.jar") {
 		t.Fatal(cp)
 	}
-	if args[0] != "-Xmx2048M" || !slices.Contains(args, "net.fabricmc.Knot") || !slices.Contains(args, "--demo") || !slices.Contains(args, "-DFabric= x ") {
+	if args[0] != "-Xmx2048M" || !slices.Contains(args, "net.fabricmc.Knot") || slices.Contains(args, "--demo") || !slices.Contains(args, "-DFabric= x ") {
 		t.Fatal(args)
 	}
 	if after(args, "--accessToken") != "${classpath}" {

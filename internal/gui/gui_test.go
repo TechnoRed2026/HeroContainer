@@ -35,8 +35,12 @@ type host struct {
 	start  func([]string, func([]byte)) error
 }
 
-func (h *host) Copy(s string) error       { h.copied = s; return nil }
-func (h *host) OpenModrinth() error       { return nil }
+func (h *host) Copy(s string) error { h.copied = s; return nil }
+func (h *host) OpenModrinth() error { return nil }
+func (h *host) StartUpdate() error {
+	h.opened = append(h.opened, "update")
+	return nil
+}
 func (h *host) OpenFolder(d string) error { h.opened = append(h.opened, d); return nil }
 func (h *host) NewestJava() (string, error) {
 	return "", errors.New("no Java yet")
@@ -307,6 +311,19 @@ func TestLauncherRefuses(t *testing.T) {
 		}
 	}
 	if len(h.opened) != 0 {
+		t.Fatal(h.opened)
+	}
+}
+
+func TestUpdateWaitsForDownloads(t *testing.T) {
+	a, h := newLauncher(t)
+	a.jobs = map[string]*job{"x": {}}
+	if _, err := a.Call("applyUpdate", ""); err == nil {
+		t.Fatal("updated in the middle of a download")
+	}
+	a.jobs = nil
+	call(t, a, "applyUpdate", nil)
+	if len(h.opened) != 1 || h.opened[0] != "update" {
 		t.Fatal(h.opened)
 	}
 }

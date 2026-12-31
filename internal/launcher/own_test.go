@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,7 +19,22 @@ import (
 	"herocontainer/internal/store"
 )
 
+// newOwn is a launcher whose user is confirmed to own Minecraft.
 func newOwn(t *testing.T) (*setup, *fakeweb.Web) {
+	t.Helper()
+	s, w := newStranger(t)
+	w.Pages[profilePage] = []byte(`{"id":"abc","name":"Alex"}`)
+	if _, err := s.l.Account.Confirm(context.Background(), "session"); err != nil {
+		t.Fatal(err)
+	}
+	delete(w.Pages, profilePage)
+	return s, w
+}
+
+const profilePage = "https://api.minecraftservices.com/minecraft/profile"
+
+// newStranger is a launcher that knows of no account.
+func newStranger(t *testing.T) (*setup, *fakeweb.Web) {
 	t.Helper()
 	s := newSetup(t)
 	w := fakeweb.New()
@@ -26,6 +42,8 @@ func newOwn(t *testing.T) (*setup, *fakeweb.Web) {
 	s.l.Own = &profile.Store{Dir: filepath.Join(s.base, "AppData", "Roaming", "HeroContainer")}
 	s.l.Games = &minecraft.Installer{Dir: filepath.Join(s.l.Store.Dir, "meta"), Web: w.Client(), Run: s.l.runHelper}
 	s.l.Account = &account.Store{File: filepath.Join(s.l.Store.Dir, "account", "account.bin"), Web: w.Client()}
+	same := func(b []byte) ([]byte, error) { return b, nil }
+	s.l.Account.Protect, s.l.Account.Open = same, same
 	if err := s.l.Own.Create(profile.Profile{Name: "Mine", Minecraft: "1.21.4", Loader: minecraft.Fabric, LoaderVersion: "0.16.10", Memory: 3000}); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +66,7 @@ func TestPlay(t *testing.T) {
 	}
 	spec := s.box.spec
 	game := s.l.Own.GameDir("Mine")
-	if !slices.Contains(spec.Args, "-Xmx3000M") || !slices.Contains(spec.Args, "--demo") || spec.Dir != game ||
+	if !slices.Contains(spec.Args, "-Xmx3000M") || slices.Contains(spec.Args, "--demo") || spec.Dir != game ||
 		filepath.Base(spec.Program) != "javaw.exe" {
 		t.Fatal(spec.Program, spec.Args)
 	}
@@ -224,14 +242,19 @@ func TestReadableLog(t *testing.T) {
 }
 
 func TestOfflineNeedsAConfirmedOwner(t *testing.T) {
-	s, w := newOwn(t)
-	same := func(b []byte) ([]byte, error) { return b, nil }
-	s.l.Account.Protect, s.l.Account.Open = same, same
+	s, w := newStranger(t)
 	s.command[len(s.command)-1] = strings.Repeat("t", 40)
 	wrap := func() {
 		t.Helper()
 		if _, err := s.l.Wrap(context.Background(), s.command, s.game, Options{}); err != nil {
 			t.Fatal(err)
+		}
+	}
+	refused := func() {
+		t.Helper()
+		ran := s.box.ran
+		if _, err := s.l.Play(context.Background(), "Mine"); !errors.Is(err, errNotOwner) || s.box.ran != ran {
+			t.Fatal("started without an owner:", err)
 		}
 	}
 	play := func() []string {
@@ -242,39 +265,15 @@ func TestOfflineNeedsAConfirmedOwner(t *testing.T) {
 		return s.box.spec.Args
 	}
 	wrap() // Minecraft knows no such player: the launch works, nothing is unlocked
-	if !slices.Contains(play(), "--demo") {
-		t.Fatal("the full game without an owner")
-	}
-	w.Pages["https://api.minecraftservices.com/minecraft/profile"] = []byte(`{"id":"abc","name":"Alex"}`)
-	wrap()
-	args := play()
-	if slices.Contains(args, "--demo") || !slices.Contains(args, "Alex") || slices.Contains(args, strings.Repeat("t", 40)) {
-		t.Fatal(args)
-	}
-}
-
-func TestOfflineNamePlaysTheDemoUntilOwnershipIsConfirmed(t *testing.T) {
-	s, w := newOwn(t)
-	same := func(b []byte) ([]byte, error) { return b, nil }
-	s.l.Account.Protect, s.l.Account.Open = same, same
+	refused()
 	if err := s.l.Account.AddOffline("Steve"); err != nil {
 		t.Fatal(err)
 	}
-	play := func() []string {
-		t.Helper()
-		if _, err := s.l.Play(context.Background(), "Mine"); err != nil {
-			t.Fatal(err)
-		}
-		return s.box.spec.Args
-	}
-	if args := play(); !slices.Contains(args, "--demo") || !slices.Contains(args, "Steve") {
-		t.Fatal(args)
-	}
-	w.Pages["https://api.minecraftservices.com/minecraft/profile"] = []byte(`{"id":"abc","name":"Alex"}`)
-	if _, err := s.l.Account.Confirm(context.Background(), "session"); err != nil {
-		t.Fatal(err)
-	}
-	if args := play(); slices.Contains(args, "--demo") || !slices.Contains(args, "Steve") {
+	refused() // a name alone is not enough
+	w.Pages[profilePage] = []byte(`{"id":"abc","name":"Alex"}`)
+	wrap()
+	args := play()
+	if slices.Contains(args, "--demo") || !slices.Contains(args, "Steve") || slices.Contains(args, strings.Repeat("t", 40)) {
 		t.Fatal(args)
 	}
 }

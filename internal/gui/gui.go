@@ -21,6 +21,7 @@ import (
 	"herocontainer/internal/sandbox"
 	"herocontainer/internal/selftest"
 	"herocontainer/internal/store"
+	"herocontainer/internal/update"
 )
 
 // Host is what the window needs from Windows.
@@ -35,6 +36,9 @@ type Host interface {
 	// OpenPage opens a website in the browser. Only this program chooses which.
 	OpenPage(address string) error
 	NewestJava() (string, error)
+	// StartUpdate opens a console that gets the newest source, builds it and
+	// installs it. The window has to close when it returns without an error.
+	StartUpdate() error
 }
 
 // App answers the page's requests.
@@ -43,6 +47,7 @@ type App struct {
 	Launcher *launcher.Launcher
 	Host     Host
 	Wrapper  func() (line string, found bool)
+	Updates  *update.Updater // nil when there is nothing to check with
 
 	mu       sync.Mutex // settings and everything below
 	watchers map[string]*launcher.Watcher
@@ -134,6 +139,7 @@ type State struct {
 	Login        loginState      `json:"login"`
 	ShowModrinth bool            `json:"showModrinth"`
 	Adding       []job           `json:"adding"` // modpacks being installed
+	Update       *update.Status  `json:"update"`
 }
 
 func effective(e store.Effective) choices {
@@ -168,6 +174,10 @@ func (a *App) State() State {
 		if err != nil && s.Problem == "" {
 			s.Problem = err.Error()
 		}
+	}
+	if a.Updates != nil {
+		u := a.Updates.Status()
+		s.Update = &u
 	}
 	settings, err := a.Launcher.Store.Settings()
 	problem(err)
@@ -301,6 +311,15 @@ func (a *App) Call(method string, args string) (any, error) {
 		return nil, nil
 	case "copy":
 		return nil, a.Host.Copy(r.Text)
+	case "checkUpdate":
+		if a.Updates == nil {
+			return nil, errors.New("this copy cannot check for updates")
+		}
+		ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+		defer stop()
+		return nil, a.Updates.Check(ctx)
+	case "applyUpdate":
+		return nil, a.applyUpdate()
 	case "openModrinth":
 		return nil, a.Host.OpenModrinth()
 	case "openData":
@@ -423,4 +442,23 @@ func (a *App) Diagnostics() string {
 		}
 	}
 	return b.String()
+}
+
+// applyUpdate starts the update, unless that would cut something off.
+func (a *App) applyUpdate() error {
+	running, err := a.Launcher.Running()
+	if err != nil {
+		return err
+	}
+	if len(running) > 0 {
+		return fmt.Errorf("close Minecraft first: %s is running", running[0].Instance)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, j := range a.jobs {
+		if j.Error == "" {
+			return errors.New("wait until the download has finished")
+		}
+	}
+	return a.Host.StartUpdate()
 }

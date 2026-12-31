@@ -14,15 +14,17 @@ It builds HeroContainer on your PC and installs it for your Windows user, withou
 
 ## Accounts
 
+HeroContainer only starts Minecraft for someone who owns it; there is no demo.
+
 Click your name at the bottom left to switch between accounts.
 
 - **Microsoft accounts:** add as many as you need. Signing in needs an application ID of your own that Mojang approved.
-- **Offline names:** play under any name in singleplayer and on offline-mode servers. They get the full game once
-  HeroContainer knows that you own Minecraft (a Microsoft sign-in, or one launch from Modrinth App). Before that they play the demo.
+- **Offline names:** play under any name in singleplayer and on offline-mode servers. They need
+  HeroContainer to know that you own Minecraft (a Microsoft sign-in, or one launch from Modrinth App).
 
 ## Update
 
-Run the same line again.
+Press **Update** in the main menu, or run the same line again. A badge shows when a new version is out.
 
 ## Uninstall
 

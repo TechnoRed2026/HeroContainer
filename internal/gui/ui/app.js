@@ -203,14 +203,14 @@ function drawSide() {
   const nav = (id, label, ic) => h('button', {type: 'button', class: 'nav', 'aria-current': String(view === id || (id === 'settings' && ADVANCED.includes(view))), onclick: () => go(id)},
     icon(ic), label);
   document.getElementById('nav').replaceChildren(
-    nav('home', 'Library', 'home'), nav('packs', 'Modpacks', 'box'), nav('settings', 'Settings', 'gear'));
+    nav('home', 'Library', 'home'), nav('packs', 'Modpacks', 'box'), nav('settings', 'Settings', 'gear'), updateButton());
   const found = S.instances.filter(i => i.name.toLowerCase().includes(query));
   document.getElementById('list').replaceChildren(...(found.length ? found.map(i =>
     h('button', {type: 'button', class: 'item', 'aria-current': String((view === 'instance' || view === 'add') && selected === i.name), onclick: () => go('instance', i.name)},
       tile(i), h('div', {class: 'who'}, h('b', {}, i.name), h('small', {}, busy(i) ? i.job.stage + '…' : versions(i) + (i.modrinth ? ' · Modrinth App' : ''))))) :
     [h('div', {class: 'none'}, S.instances.length ? 'No match' : 'No instances yet')]));
   document.getElementById('who').replaceChildren(
-    h('button', {type: 'button', class: 'item account', onclick: accountDialog},
+    h('button', {type: 'button', class: 'item account', onclick: () => accountDialog()},
       face(S.account),
       h('div', {class: 'who'}, h('b', {}, S.account || 'No account'), h('small', {}, accountText()))));
 }
@@ -255,7 +255,11 @@ function progress(j, key) {
   btn('Cancel', () => call('cancel', {instance: key}).then(refresh).catch(fail)));
 }
 
-const play = i => call('play', {instance: i.name}).then(refresh).catch(fail);
+// Without a confirmed owner there is nothing to start: show how to confirm.
+const play = i => {
+  if (canPlay()) return call('play', {instance: i.name}).then(refresh).catch(fail);
+  return accountDialog({confirm: true});
+};
 const stopGame = l => call('stop', {identity: l.identity}).then(() => toast('Asked the game to stop')).catch(fail);
 
 function playButton(i, big) {
@@ -411,15 +415,50 @@ function deleteDialog(i) {
       btn('Delete', () => call('delete', {instance: i.name}).then(() => { d.close(); go('home'); refresh(); }).catch(d.problem), 'danger big', 'trash')));
 }
 
+function updateButton() {
+  const u = S.update;
+  return h('button', {type: 'button', class: 'nav', onclick: updateDialog}, icon('refresh'), 'Update',
+    u?.available ? h('span', {class: 'badge'}, u.latest) : null);
+}
+let updateOpen = null; // the dialog, while it is open
+function updateDialog() {
+  const body = h('div', {class: 'stack'});
+  const d = dialog('Update HeroContainer', body);
+  let last = '', starting = false;
+  const check = () => { d.problem(null); call('checkUpdate').then(refresh).catch(e => { d.problem(e); refresh(); }); refresh(); };
+  const install = () => {
+    d.problem(null); starting = true; updateOpen();
+    call('applyUpdate').then(() => call('close')).catch(e => { starting = false; updateOpen(); d.problem(e); });
+  };
+  updateOpen = () => {
+    const u = S.update;
+    const now = JSON.stringify([u, starting]);
+    if (now === last) return;
+    last = now;
+    const text = !u ? 'This copy cannot check for updates.' : u.busy ? 'Looking for a new version…' :
+      u.available ? `Version ${u.latest} is available.` : u.error ? u.error : u.checked ? 'You have the newest version.' : 'Not checked yet.';
+    body.replaceChildren(
+      group(row('HeroContainer ' + S.version, text, u?.available ? h('span', {class: 'badge'}, u.latest) : null)),
+      h('p', {class: 'sub'}, 'Updating opens a console window that downloads the newest code, builds it and installs it. HeroContainer closes and opens again when it is done. It needs Git and Go.'),
+      h('div', {class: 'actions end'}, btn('Close', () => d.close(), 'big'),
+        btn('Check again', check, 'big', null, {disabled: !u || u.busy || starting}),
+        u?.available ? btn(starting ? 'Starting…' : 'Update now', install, 'primary big', 'down', {disabled: starting}) : null));
+  };
+  d.addEventListener('close', () => { updateOpen = null; });
+  updateOpen();
+  if (S.update && !S.update.busy) check();
+}
+
 function accountKind(kind) {
   if (kind === 'microsoft') return 'Microsoft account';
   if (kind === 'owner') return 'Confirmed owner · singleplayer';
-  return S.owns ? 'Offline name · singleplayer' : 'Offline name · demo only';
+  return S.owns ? 'Offline name · singleplayer' : 'Offline name · needs a confirmed owner';
 }
-const accountText = () => S.account ? accountKind(S.accountKind) : 'Plays the demo';
+const accountText = () => S.account ? accountKind(S.accountKind) : 'Add an account to play';
+const canPlay = () => S.accountKind === 'microsoft' || S.accountKind === 'owner' || S.accountKind === 'offline' && S.owns;
 const face = name => h('span', {class: 'tile face'}, name ? [...name][0].toUpperCase() : icon('user'));
 let accountOpen = null; // the dialog, while it is open
-function accountDialog() {
+function accountDialog(open) {
   const body = h('div', {class: 'stack'});
   const d = dialog('Accounts', body, h('div', {class: 'actions end'}, btn('Close', () => d.close(), 'big')));
   // Made once, so that redrawing keeps what was typed and what is unfolded.
@@ -433,7 +472,7 @@ function accountDialog() {
     h('h2', {}, 'Add an offline name'),
     h('div', {class: 'actions wide'}, name, btn('Add', add, '', 'plus')));
   const id = h('input', {type: 'text', placeholder: 'Application (client) ID', spellcheck: false, 'aria-label': 'Application ID'});
-  const parts = {name, offline, id, typed: false};
+  const parts = {name, offline, id, wantsConfirm: !!open?.confirm};
   let last = '';
   accountOpen = () => {
     const now = JSON.stringify([S.accounts, S.owns, S.clientId, S.login, S.problem]);
@@ -487,9 +526,9 @@ function accountBody(d, parts) {
   return [
     L.error ? banner('bad', 'warn', 'Not signed in', L.error) : null,
     S.accounts.length ? group(...S.accounts.map(a => accountRow(d, a))) :
-      h('p', {class: 'sub'}, 'No accounts yet. Minecraft starts as its free demo.'),
+      h('p', {class: 'sub'}, 'No accounts yet. Add one to play.'),
     S.accounts.length ? null : btn('Forget saved accounts', () => call('forgetAccounts').then(refresh).catch(d.problem), 'quiet', 'trash', {hidden: !S.problem}),
-    S.owns ? null : h('p', {class: 'note'}, 'Offline names play the demo until HeroContainer knows that you own Minecraft: sign in with Microsoft, or confirm it once below.'),
+    S.owns ? null : h('p', {class: 'note'}, 'To play, HeroContainer has to know that you own Minecraft: sign in with Microsoft, or confirm it once below.'),
     parts.offline,
     h('h2', {}, 'Add a Microsoft account'),
     S.clientId ? h('div', {class: 'actions'}, btn('Sign in with Microsoft', signIn, 'primary big', 'user')) :
@@ -798,7 +837,7 @@ const pages = {
     const parts = {
       general: () => [
         h('h2', {class: 'first'}, 'Account'),
-        group(row(S.account || 'No account', accountText(), btn('Manage', accountDialog))),
+        group(row(S.account || 'No account', accountText(), btn('Manage', () => accountDialog()))),
         h('h2', {}, 'Instances'),
         group(row('Import from Modrinth App', 'Copies your instances with their worlds, mods and settings', btn('Import…', () => importDialog()))),
       ],
@@ -849,7 +888,7 @@ const pages = {
 let refreshing = null;
 function refresh() {
   refreshing ??= (async () => {
-    try { S = await call('state'); render(); accountOpen?.(); } catch (e) { fail(e); }
+    try { S = await call('state'); render(); accountOpen?.(); updateOpen?.(); } catch (e) { fail(e); }
     refreshing = null;
   })();
   return refreshing;
@@ -857,7 +896,7 @@ function refresh() {
 // Look more often while something is being downloaded or started.
 async function watch() {
   await refresh();
-  const fast = S && (S.adding.length || S.login.busy || S.instances.some(i => busy(i)));
+  const fast = S && (S.adding.length || S.login.busy || S.update?.busy || S.instances.some(i => busy(i)));
   setTimeout(watch, fast ? 500 : 2000);
 }
 

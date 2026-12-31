@@ -272,3 +272,4 @@ dialog .stack .note{margin-left:6px}
 .row .inuse svg{width:16px;height:16px}
 dialog h2{margin:6px 0 0}
 dialog details>.group{margin-top:10px}
+.badge{margin-left:auto;flex:none;padding:1px 8px;border-radius:99px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:600}

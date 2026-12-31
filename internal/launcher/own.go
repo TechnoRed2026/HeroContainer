@@ -160,8 +160,24 @@ func (l *Launcher) otherLaunchers() (out []string) {
 	return out
 }
 
+// errNotOwner is why nothing is started before ownership is known.
+var errNotOwner = errors.New("add your Microsoft account first, or confirm that you own Minecraft by pressing Play once in Modrinth App (see Accounts)")
+
+// mayPlay is the account that plays, when the user is known to own Minecraft.
+func (l *Launcher) mayPlay() (account.Entry, error) {
+	current, err := l.Account.Current()
+	if errors.Is(err, account.ErrSignedOut) || (err == nil && current.Kind == account.Offline && !l.Account.Owns()) {
+		return account.Entry{}, errNotOwner
+	}
+	return current, err
+}
+
 // Play starts one of HeroContainer's own instances in the sandbox and waits for it.
 func (l *Launcher) Play(ctx context.Context, name string) (int, error) {
+	// Asked first, so that nothing is downloaded for a game that cannot start.
+	if _, err := l.mayPlay(); err != nil {
+		return -1, err
+	}
 	installed, err := l.Prepare(ctx, name)
 	if err != nil {
 		return -1, err
@@ -183,25 +199,15 @@ func (l *Launcher) Play(ctx context.Context, name string) (int, error) {
 	return l.start(ctx, l.ownGame(p, installed, player, settings.For(p.Name)), false)
 }
 
-// player is who plays: the selected account, or Minecraft's own demo.
+// player is who plays: the selected account.
 func (l *Launcher) player(ctx context.Context) (minecraft.Player, error) {
-	current, err := l.Account.Current()
-	if errors.Is(err, account.ErrSignedOut) {
-		l.say("no account: starting Minecraft's demo")
-		return demo, nil
-	}
+	current, err := l.mayPlay()
 	if err != nil {
 		return minecraft.Player{}, err
 	}
 	if current.Kind != account.Microsoft {
-		p := minecraft.Player{Name: current.Name, UUID: current.UUID, Token: "0"}
-		if current.Kind == account.Offline && !l.Account.Owns() {
-			p.Demo = true
-			l.say("no owner of Minecraft confirmed yet: starting the demo as %s", p.Name)
-			return p, nil
-		}
-		l.say("playing offline as %s: online servers will not let you in", p.Name)
-		return p, nil
+		l.say("playing offline as %s: online servers will not let you in", current.Name)
+		return minecraft.Player{Name: current.Name, UUID: current.UUID, Token: "0"}, nil
 	}
 	a, offline, err := l.Account.Fresh(ctx)
 	if err != nil {
@@ -244,7 +250,8 @@ func (l *Launcher) confirmOwner(token string) (wait func()) {
 	}
 }
 
-var demo = minecraft.Player{Name: "Player", UUID: "00000000000000000000000000000000", Token: "0", Demo: true}
+// preview stands in for a player where nothing is started.
+var preview = minecraft.Player{Name: "Player", UUID: "00000000000000000000000000000000", Token: "0"}
 
 func (l *Launcher) ownGame(p profile.Profile, m *minecraft.Game, player minecraft.Player, set store.Effective) game {
 	dir := l.Own.GameDir(p.Name)
@@ -334,7 +341,7 @@ func (l *Launcher) ownDryRun(in modrinth.Instance, java string) (string, error) 
 	if _, err := linksToReplace(links, ""); err != nil {
 		return "", err
 	}
-	g := l.ownGame(p, m, demo, set)
+	g := l.ownGame(p, m, preview, set)
 	spec, _, err := l.spec(g.saved, g.dir, set, nil)
 	if err != nil {
 		return "", err

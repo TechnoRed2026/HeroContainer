@@ -6,13 +6,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"herocontainer/internal/gui"
 	"herocontainer/internal/install"
 	"herocontainer/internal/launcher"
+	"herocontainer/internal/update"
 	"herocontainer/internal/version"
 	"herocontainer/internal/window"
 )
@@ -41,6 +44,20 @@ func run(args []string) error {
 		Version: version.Number, Launcher: l, Wrapper: launcher.Wrapper,
 		Host: window.Host{Dir: filepath.Dir(exe)},
 	}
+	// Look for a new version now and then; only the button installs it.
+	app.Updates = update.New(l.Games.Web, version.Number)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() {
+		for {
+			app.Updates.Check(ctx) // the Update window shows what went wrong
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(6 * time.Hour):
+			}
+		}
+	}()
 	html, err := gui.Page("app")
 	if err != nil {
 		return err

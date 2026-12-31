@@ -13,7 +13,6 @@ import (
 // Player is who plays.
 type Player struct {
 	Name, UUID, Token, XUID, ClientID string
-	Demo                              bool
 }
 
 // Start is what one launch needs besides the version.
@@ -76,7 +75,6 @@ func (g *Game) Command(s Start) ([]string, error) {
 	}
 	p := s.Player
 	assets := g.Assets()
-	features := map[string]bool{"is_demo_user": p.Demo}
 	fill := map[string]string{
 		"auth_player_name": p.Name, "auth_uuid": p.UUID, "auth_access_token": p.Token, "auth_xuid": p.XUID,
 		"auth_session": "token:" + p.Token + ":" + p.UUID, "clientid": p.ClientID, "user_type": "msa",
@@ -97,15 +95,13 @@ func (g *Game) Command(s Start) ([]string, error) {
 	jvm := []string{"-Djava.library.path=${natives_directory}", "-cp", "${classpath}"}
 	var game []string
 	if v.Arguments != nil {
-		if a := values(v.Arguments.JVM, features); len(a) > 0 {
+		if a := values(v.Arguments.JVM, nil); len(a) > 0 {
 			jvm = a
 		}
-		game = values(v.Arguments.Game, features)
+		game = values(v.Arguments.Game, nil)
 	}
 	if v.OldArgs != "" {
-		if game = strings.Fields(v.OldArgs); p.Demo {
-			game = append(game, "--demo")
-		}
+		game = strings.Fields(v.OldArgs)
 	}
 	out := []string{fmt.Sprintf("-Xmx%dM", s.Memory)}
 	if l := v.Logging.Client; l.File.ID != "" && l.Argument != "" {

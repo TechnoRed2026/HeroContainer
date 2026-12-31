@@ -119,8 +119,8 @@ func (s *Store) Current() (Entry, error) {
 	return Entry{}, ErrSignedOut
 }
 
-// Owns reports whether this user is known to own Minecraft. Offline names play
-// the full game only then; before that they get the demo.
+// Owns reports whether this user is known to own Minecraft. Offline names can
+// play only then.
 func (s *Store) Owns() bool {
 	if _, err := s.Owner(); err == nil {
 		return true
