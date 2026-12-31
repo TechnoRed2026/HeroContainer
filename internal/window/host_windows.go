@@ -1,6 +1,7 @@
 package window
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -86,6 +88,34 @@ func (Host) OpenModrinth() error {
 func (Host) OpenFolder(dir string) error {
 	// "explore" only ever opens folders, so this cannot start a program.
 	return shellExecute("explore", dir)
+}
+
+// OpenPage opens a website in the default browser.
+func (Host) OpenPage(address string) error {
+	if !strings.HasPrefix(address, "https://") {
+		return errors.New("not a website")
+	}
+	return shellExecute("open", address)
+}
+
+// Start runs herocontainer.exe, which does the installing and the launching. It
+// goes on when this window is closed, so a game is not interrupted.
+func (h Host) Start(ctx context.Context, args []string, line func([]byte)) error {
+	cmd := exec.CommandContext(ctx, filepath.Join(h.Dir, "herocontainer.exe"), args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	lines := bufio.NewScanner(out)
+	lines.Buffer(nil, 1<<20)
+	for lines.Scan() {
+		line(lines.Bytes())
+	}
+	return cmd.Wait()
 }
 
 func shellExecute(verb, target string) error {

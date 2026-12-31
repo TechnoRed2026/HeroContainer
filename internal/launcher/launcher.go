@@ -1,4 +1,5 @@
-// Package launcher turns a Modrinth launch into a sandboxed one.
+// Package launcher starts games in the sandbox: HeroContainer's own instances, and
+// those Modrinth App starts through its Wrapper hook.
 package launcher
 
 import (
@@ -13,8 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"herocontainer/internal/account"
 	"herocontainer/internal/config"
+	"herocontainer/internal/content"
+	"herocontainer/internal/download"
+	"herocontainer/internal/minecraft"
 	"herocontainer/internal/modrinth"
+	"herocontainer/internal/profile"
 	"herocontainer/internal/sandbox"
 	"herocontainer/internal/store"
 )
@@ -28,6 +34,13 @@ type Launcher struct {
 	Stdout  io.Writer
 	Stderr  io.Writer
 	Janitor bool
+
+	// The rest is for HeroContainer's own instances.
+	Own     *profile.Store
+	Games   *minecraft.Installer
+	Content *content.Manager
+	Account *account.Store
+	Events  func(Event) // what a launch is doing; may be nil
 }
 
 // DataDir is HeroContainer's own folder.
@@ -45,8 +58,19 @@ func New() (*Launcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Launcher{
+	appData := os.Getenv("APPDATA")
+	if appData == "" {
+		return nil, errors.New("APPDATA is not set")
+	}
+	// The instances are not in the data folder, because uninstalling may delete that.
+	own := &profile.Store{Dir: filepath.Join(appData, "HeroContainer")}
+	web := download.New()
+	l := &Launcher{
 		Store:   store.Store{Dir: data},
+		Own:     own,
+		Games:   &minecraft.Installer{Dir: filepath.Join(data, "meta"), Web: web},
+		Content: &content.Manager{Service: content.Service{Web: web}, Profiles: own, Cache: filepath.Join(data, "cache")},
+		Account: &account.Store{File: filepath.Join(data, "account", "account.bin"), Web: web, Protect: account.Protect, Open: account.Unprotect},
 		Sandbox: sandbox.New(),
 		Links:   sandbox.Links,
 		Dial: func(address string) (net.Conn, error) {
@@ -54,7 +78,12 @@ func New() (*Launcher, error) {
 		},
 		Stdout: os.Stdout, Stderr: os.Stderr,
 		Janitor: true,
-	}, nil
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		l.Games.Downloads = []string{filepath.Join(home, "Downloads")}
+	}
+	l.Games.Run = l.runHelper
+	return l, nil
 }
 
 // Options are what the wrapper line itself asks for.
@@ -90,7 +119,9 @@ func (l *Launcher) spec(s store.Saved, gameDir string, set store.Effective, args
 		{Path: home, Access: sandbox.ReadWrite, Create: true},
 		{Path: javaHome, Access: sandbox.ReadOnly},
 		{Path: modrinth.Join(s.Meta, "libraries"), Access: sandbox.ReadOnly},
-		{Path: modrinth.Join(s.Meta, "launcher-files"), Access: sandbox.ReadOnly},
+	}
+	if !s.Own {
+		folders = append(folders, sandbox.Folder{Path: modrinth.Join(s.Meta, "launcher-files"), Access: sandbox.ReadOnly})
 	}
 	for _, v := range s.Versions {
 		folders = append(folders, sandbox.Folder{Path: v, Access: sandbox.ReadOnly})
@@ -104,7 +135,7 @@ func (l *Launcher) spec(s store.Saved, gameDir string, set store.Effective, args
 			// The game saves other players' skins here.
 			sandbox.Folder{Path: modrinth.Join(modrinth.Join(s.Meta, "assets"), "skins"), Access: sandbox.ReadWrite, Create: true})
 	}
-	// Your extra folders may not open up Modrinth itself, where the login is.
+	// Your extra folders may not open up the launcher itself, where the login is.
 	modrinthDir := modrinth.Parent(s.Meta)
 	for _, extra := range []struct {
 		paths  []string
@@ -116,7 +147,7 @@ func (l *Launcher) spec(s store.Saved, gameDir string, set store.Effective, args
 				return sandbox.Spec{}, "", fmt.Errorf("extra folder %q is not a full path", p)
 			}
 			if modrinth.Same(p, modrinthDir) || modrinth.Under(modrinthDir, p) || modrinth.Under(p, modrinthDir) {
-				return sandbox.Spec{}, "", fmt.Errorf("refusing extra folder %q: it opens up Modrinth's own data", p)
+				return sandbox.Spec{}, "", fmt.Errorf("refusing extra folder %q: it opens up the launcher's own data", p)
 			}
 			folders = append(folders, sandbox.Folder{Path: p, Access: extra.access})
 		}
@@ -215,27 +246,51 @@ func (l *Launcher) Wrap(ctx context.Context, command []string, cwd string, opt O
 		// The connection stays open, unused, until the game ends.
 	}
 
-	s := saved(launch)
-	spec, identity, err := l.spec(s, launch.GameDir, set, nil)
+	return l.start(ctx, game{
+		name: name, dir: launch.GameDir, saved: saved(launch), set: set, info: launch.Info(),
+		shared: sharedSettings(launch.Meta), replace: replace,
+		args: func(natives string) ([]string, error) { return launch.Command(props, natives), nil },
+	}, opt.DryRun)
+}
+
+// game is one launch, whoever asked for it.
+type game struct {
+	name, dir string
+	saved     store.Saved
+	set       store.Effective
+	info      modrinth.Info
+	shared    string   // where links in the instance may lead, or ""
+	replace   []string // links that become private copies
+	// args are Java's arguments, for a private folder of native files.
+	args func(natives string) ([]string, error)
+	// ready, when set, runs just before the start, with the instance locked.
+	ready func(natives string) error
+}
+
+// start runs a game in the sandbox and waits for it to end.
+func (l *Launcher) start(ctx context.Context, g game, dryRun bool) (int, error) {
+	s, name := g.saved, g.name
+	spec, identity, err := l.spec(s, g.dir, g.set, nil)
 	if err != nil {
 		return -1, err
 	}
 	natives := nativesDir(spec)
-	javaArgs := launch.Command(props, natives)
+	javaArgs, err := g.args(natives)
+	if err != nil {
+		return -1, err
+	}
 	spec.Args = append(spec.Args, javaArgs...)
-	spec.Replaced = replace
+	spec.Replaced = g.replace
 	s.Command = sandbox.Redact(javaArgs)
-
-	info := launch.Info()
 	javaVersion := modrinth.JavaVersion(modrinth.Parent(modrinth.Parent(spec.Program)))
 
-	if opt.DryRun {
+	if dryRun {
 		plan, err := l.Sandbox.Plan(spec)
 		if err != nil {
 			return -1, err
 		}
 		fmt.Fprint(l.Stderr, plan.String())
-		for _, p := range replace {
+		for _, p := range g.replace {
 			l.say("a real launch replaces this shared link with a private copy: %s", p)
 		}
 		l.say("dry run: nothing was started")
@@ -243,8 +298,8 @@ func (l *Launcher) Wrap(ctx context.Context, command []string, cwd string, opt O
 	}
 
 	record := store.Record{
-		Instance: name, Dir: launch.GameDir, Identity: identity, PID: os.Getpid(),
-		Started: time.Now(), Info: info, JavaVersion: javaVersion, Policy: Policy(set), Saved: s,
+		Instance: name, Dir: g.dir, Identity: identity, PID: os.Getpid(),
+		Started: time.Now(), Info: g.info, JavaVersion: javaVersion, Policy: Policy(g.set), Saved: s,
 	}
 	// A record must not be overwritten by a second launch of a running game.
 	running := false
@@ -254,11 +309,11 @@ func (l *Launcher) Wrap(ctx context.Context, command []string, cwd string, opt O
 			return err
 		}
 		// Look again now that nothing else can be changing the instance.
-		links, err := l.Links(launch.GameDir)
+		links, err := l.Links(g.dir)
 		if err != nil {
 			return err
 		}
-		replace, err := linksToReplace(links, sharedSettings(launch.Meta))
+		replace, err := linksToReplace(links, g.shared)
 		if err != nil {
 			return err
 		}
@@ -268,7 +323,13 @@ func (l *Launcher) Wrap(ctx context.Context, command []string, cwd string, opt O
 				return fmt.Errorf("make a private copy of %q: %w", p, err)
 			}
 		}
-		return freshWorkspace(spec.Home, natives, launch.Natives)
+		if err := freshWorkspace(spec.Home, natives, s.Natives); err != nil {
+			return err
+		}
+		if g.ready != nil {
+			return g.ready(natives)
+		}
+		return nil
 	}
 	spec.Started = func(pid uint32) {
 		record.JavaPID, record.Verified = pid, true
@@ -276,6 +337,7 @@ func (l *Launcher) Wrap(ctx context.Context, command []string, cwd string, opt O
 			l.say("could not save the status: %v", err)
 		}
 		l.say("verified: Java (process %d) is inside the sandbox %s", pid, identity)
+		l.tell(Event{Started: true})
 	}
 	spec.Stdout, spec.Stderr = l.Stdout, l.Stderr
 
@@ -304,6 +366,9 @@ func (l *Launcher) Wrap(ctx context.Context, command []string, cwd string, opt O
 // Before its first launch some details are only known to Modrinth; the second
 // result says whether this is such an estimate.
 func (l *Launcher) DryRun(in modrinth.Instance, java string) (string, error) {
+	if l.isOwn(in) {
+		return l.ownDryRun(in, java)
+	}
 	settings, err := l.Store.Settings()
 	if err != nil {
 		return "", err

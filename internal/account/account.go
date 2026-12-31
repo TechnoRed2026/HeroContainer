@@ -1,0 +1,354 @@
+// Package account signs in to Minecraft with a Microsoft account. The password
+// is only ever typed on Microsoft's own page.
+package account
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"herocontainer/internal/download"
+)
+
+const (
+	msDevice  = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
+	msToken   = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
+	xblURL    = "https://user.auth.xboxlive.com/user/authenticate"
+	xstsURL   = "https://xsts.auth.xboxlive.com/xsts/authorize"
+	mcLogin   = "https://api.minecraftservices.com/authentication/login_with_xbox"
+	mcProfile = "https://api.minecraftservices.com/minecraft/profile"
+	scope     = "XboxLive.signin offline_access"
+)
+
+// Account is what is kept, encrypted, about the signed-in player.
+type Account struct {
+	ClientID string    `json:"client_id"`
+	Refresh  string    `json:"refresh"`
+	Token    string    `json:"token"`
+	Expires  time.Time `json:"expires"`
+	Name     string    `json:"name"`
+	UUID     string    `json:"uuid"`
+	XUID     string    `json:"xuid"`
+}
+
+// Store keeps the account in one file that only this Windows user can decrypt.
+type Store struct {
+	File    string
+	Web     *download.Client
+	Protect func([]byte) ([]byte, error)
+	Open    func([]byte) ([]byte, error)
+	Sleep   func(context.Context, time.Duration) error // for tests; nil waits
+}
+
+// ErrSignedOut means there is no account.
+var ErrSignedOut = errors.New("you are not signed in")
+
+// Load reads the account.
+func (s *Store) Load() (Account, error) {
+	data, err := os.ReadFile(s.File)
+	if errors.Is(err, os.ErrNotExist) {
+		return Account{}, ErrSignedOut
+	}
+	if err != nil {
+		return Account{}, err
+	}
+	var a Account
+	if data, err = s.Open(data); err == nil {
+		err = json.Unmarshal(data, &a)
+	}
+	if err != nil {
+		return Account{}, fmt.Errorf("the saved sign-in cannot be read; sign out and in again: %w", err)
+	}
+	return a, nil
+}
+
+func (s *Store) save(a Account) error {
+	data, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	if data, err = s.Protect(data); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.File), 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(s.File), ".new-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), s.File)
+}
+
+// SignOut forgets the account.
+func (s *Store) SignOut() error {
+	err := os.Remove(s.File)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+var guid = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+// CheckClientID says whether text looks like an application ID.
+func CheckClientID(id string) error {
+	if !guid.MatchString(id) {
+		return errors.New("that is not an application (client) ID; it looks like 12345678-abcd-1234-abcd-1234567890ab")
+	}
+	return nil
+}
+
+// Code is what the user types on Microsoft's page.
+type Code struct {
+	User     string `json:"user_code"`
+	Page     string `json:"verification_uri"`
+	device   string
+	interval time.Duration
+	until    time.Time
+}
+
+type msError struct {
+	Error       string `json:"error"`
+	Description string `json:"error_description"`
+}
+
+func (s *Store) form(ctx context.Context, address string, v url.Values, out any) (msError, error) {
+	err := s.Web.Send(ctx, http.MethodPost, address, http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}, []byte(v.Encode()), out)
+	var status *download.StatusError
+	if errors.As(err, &status) {
+		var e msError
+		if json.Unmarshal(status.Body, &e) == nil && e.Error != "" {
+			return e, err
+		}
+	}
+	return msError{}, err
+}
+
+// Begin asks Microsoft for a sign-in code.
+func (s *Store) Begin(ctx context.Context, clientID string) (Code, error) {
+	if err := CheckClientID(clientID); err != nil {
+		return Code{}, err
+	}
+	var r struct {
+		Code
+		Device   string `json:"device_code"`
+		Interval int    `json:"interval"`
+		Expires  int    `json:"expires_in"`
+	}
+	if e, err := s.form(ctx, msDevice, url.Values{"client_id": {clientID}, "scope": {scope}}, &r); err != nil {
+		switch e.Error {
+		case "unauthorized_client", "invalid_client":
+			return Code{}, errors.New("Microsoft does not know this application ID, or it is not set up for personal accounts and public client flows")
+		}
+		return Code{}, fmt.Errorf("start the sign-in: %w", err)
+	}
+	c := r.Code
+	u, err := url.Parse(c.Page)
+	if err != nil || u.Scheme != "https" || !(u.Host == "microsoft.com" || strings.HasSuffix(u.Host, ".microsoft.com")) {
+		return Code{}, errors.New("Microsoft sent an unexpected sign-in page")
+	}
+	c.device, c.interval = r.Device, time.Duration(max(r.Interval, 2))*time.Second
+	c.until = time.Now().Add(time.Duration(r.Expires) * time.Second)
+	return c, nil
+}
+
+type msTokens struct {
+	Access  string `json:"access_token"`
+	Refresh string `json:"refresh_token"`
+}
+
+func (s *Store) sleep(ctx context.Context, d time.Duration) error {
+	if s.Sleep != nil {
+		return s.Sleep(ctx, d)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+// Finish waits until the user has entered the code, then signs in to Minecraft.
+func (s *Store) Finish(ctx context.Context, clientID string, c Code) (Account, error) {
+	for {
+		if err := s.sleep(ctx, c.interval); err != nil {
+			return Account{}, err
+		}
+		if time.Now().After(c.until) {
+			return Account{}, errors.New("the code has expired; start again")
+		}
+		var t msTokens
+		e, err := s.form(ctx, msToken, url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"},
+			"client_id": {clientID}, "device_code": {c.device}}, &t)
+		switch {
+		case err == nil:
+			a, err := s.minecraft(ctx, t)
+			if err != nil {
+				return Account{}, err
+			}
+			a.ClientID = clientID
+			return a, s.save(a)
+		case e.Error == "authorization_pending":
+		case e.Error == "slow_down":
+			c.interval += 5 * time.Second
+		case e.Error == "authorization_declined":
+			return Account{}, errors.New("the sign-in was declined")
+		case e.Error == "expired_token":
+			return Account{}, errors.New("the code has expired; start again")
+		default:
+			return Account{}, fmt.Errorf("sign in: %w", err)
+		}
+	}
+}
+
+func (s *Store) post(ctx context.Context, address string, body, out any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return s.Web.Send(ctx, http.MethodPost, address,
+		http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json"}}, b, out)
+}
+
+type xboxToken struct {
+	Token  string `json:"Token"`
+	Claims struct {
+		XUI []struct {
+			UHS string `json:"uhs"`
+		} `json:"xui"`
+	} `json:"DisplayClaims"`
+}
+
+func xstsError(err error) error {
+	var status *download.StatusError
+	if !errors.As(err, &status) {
+		return err
+	}
+	var e struct {
+		XErr int64 `json:"XErr"`
+	}
+	json.Unmarshal(status.Body, &e)
+	switch e.XErr {
+	case 2148916233:
+		return errors.New("this Microsoft account has no Xbox profile yet; sign in once at minecraft.net and try again")
+	case 2148916235:
+		return errors.New("Xbox Live is not available in this account's country")
+	case 2148916236, 2148916237:
+		return errors.New("this account needs an age check on Xbox's site first")
+	case 2148916238:
+		return errors.New("this is a child account; an adult has to add it to a Microsoft family first")
+	}
+	return fmt.Errorf("sign in to Xbox: %w", err)
+}
+
+// minecraft trades Microsoft's token for one of Minecraft's.
+func (s *Store) minecraft(ctx context.Context, t msTokens) (Account, error) {
+	var xbl, xsts xboxToken
+	err := s.post(ctx, xblURL, map[string]any{
+		"Properties":   map[string]any{"AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": "d=" + t.Access},
+		"RelyingParty": "http://auth.xboxlive.com", "TokenType": "JWT"}, &xbl)
+	if err != nil {
+		return Account{}, fmt.Errorf("sign in to Xbox: %w", err)
+	}
+	err = s.post(ctx, xstsURL, map[string]any{
+		"Properties":   map[string]any{"SandboxId": "RETAIL", "UserTokens": []string{xbl.Token}},
+		"RelyingParty": "rp://api.minecraftservices.com/", "TokenType": "JWT"}, &xsts)
+	if err != nil {
+		return Account{}, xstsError(err)
+	}
+	if len(xsts.Claims.XUI) == 0 {
+		return Account{}, errors.New("Xbox sent an incomplete answer")
+	}
+	var mc struct {
+		Token   string `json:"access_token"`
+		Expires int    `json:"expires_in"`
+	}
+	err = s.post(ctx, mcLogin, map[string]any{"identityToken": "XBL3.0 x=" + xsts.Claims.XUI[0].UHS + ";" + xsts.Token}, &mc)
+	var status *download.StatusError
+	if errors.As(err, &status) && status.Code == http.StatusForbidden {
+		return Account{}, errors.New("Minecraft does not accept this application ID yet. Mojang has to approve it first: https://aka.ms/mce-reviewappid")
+	}
+	if err != nil {
+		return Account{}, fmt.Errorf("sign in to Minecraft: %w", err)
+	}
+	var p struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	err = s.Web.Send(ctx, http.MethodGet, mcProfile, http.Header{"Authorization": {"Bearer " + mc.Token}}, nil, &p)
+	if download.IsNotFound(err) || (err == nil && p.ID == "") {
+		return Account{}, errors.New("this account does not own Minecraft Java Edition, or has no player name yet")
+	}
+	if err != nil {
+		return Account{}, fmt.Errorf("read your Minecraft profile: %w", err)
+	}
+	return Account{Refresh: t.Refresh, Token: mc.Token, Name: p.Name, UUID: p.ID, XUID: xuid(mc.Token),
+		Expires: time.Now().Add(time.Duration(mc.Expires) * time.Second)}, nil
+}
+
+// xuid reads the Xbox user number from Minecraft's token, for the game to use.
+func xuid(token string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	data, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var c struct {
+		XUID string `json:"xuid"`
+	}
+	if json.Unmarshal(data, &c) != nil || strings.Trim(c.XUID, "0123456789") != "" {
+		return ""
+	}
+	return c.XUID
+}
+
+// Fresh returns the account with a token that works for a while. Without
+// internet it returns the last one, which is enough to play alone.
+func (s *Store) Fresh(ctx context.Context) (a Account, offline bool, err error) {
+	if a, err = s.Load(); err != nil {
+		return a, false, err
+	}
+	if time.Until(a.Expires) > 6*time.Hour {
+		return a, false, nil
+	}
+	var t msTokens
+	e, err := s.form(ctx, msToken, url.Values{"grant_type": {"refresh_token"}, "client_id": {a.ClientID},
+		"refresh_token": {a.Refresh}, "scope": {scope}}, &t)
+	if e.Error == "invalid_grant" {
+		return a, false, errors.New("your sign-in has ended; sign in again")
+	}
+	var next Account
+	if err == nil {
+		if t.Refresh == "" {
+			t.Refresh = a.Refresh
+		}
+		next, err = s.minecraft(ctx, t)
+	}
+	if err != nil {
+		if download.Offline(err) {
+			return a, true, nil
+		}
+		return a, false, err
+	}
+	next.ClientID = a.ClientID
+	return next, false, s.save(next)
+}

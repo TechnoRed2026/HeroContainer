@@ -10,7 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"herocontainer/internal/account"
+	"herocontainer/internal/content"
+	"herocontainer/internal/fakeweb"
 	"herocontainer/internal/launcher"
+	"herocontainer/internal/minecraft"
+	"herocontainer/internal/profile"
 	"herocontainer/internal/sandbox"
 	"herocontainer/internal/selftest"
 	"herocontainer/internal/store"
@@ -27,6 +32,7 @@ type host struct {
 	opened []string
 	report selftest.Report
 	fail   error
+	start  func([]string, func([]byte)) error
 }
 
 func (h *host) Copy(s string) error       { h.copied = s; return nil }
@@ -34,6 +40,13 @@ func (h *host) OpenModrinth() error       { return nil }
 func (h *host) OpenFolder(d string) error { h.opened = append(h.opened, d); return nil }
 func (h *host) NewestJava() (string, error) {
 	return "", errors.New("no Java yet")
+}
+func (h *host) OpenPage(p string) error { h.opened = append(h.opened, p); return nil }
+func (h *host) Start(_ context.Context, args []string, line func([]byte)) error {
+	if h.start == nil {
+		return errors.New("no program")
+	}
+	return h.start(args, line)
 }
 func (h *host) SelfTest(context.Context) (selftest.Report, error) { return h.report, h.fail }
 
@@ -203,5 +216,97 @@ func TestPage(t *testing.T) {
 				t.Errorf("page contains %q", bad)
 			}
 		}
+	}
+}
+
+// newLauncher is an app with its own instances and a made-up internet.
+func newLauncher(t *testing.T) (*App, *host) {
+	t.Helper()
+	a, h := newApp(t)
+	w := fakeweb.New()
+	w.Minecraft()
+	w.Modrinth()
+	l := a.Launcher
+	l.Own = &profile.Store{Dir: filepath.Join(l.Store.Dir, "..", "own")}
+	l.Games = &minecraft.Installer{Dir: filepath.Join(l.Store.Dir, "meta"), Web: w.Client()}
+	l.Content = &content.Manager{Service: content.Service{Web: w.Client()}, Profiles: l.Own, Cache: filepath.Join(l.Store.Dir, "cache")}
+	l.Account = &account.Store{File: filepath.Join(l.Store.Dir, "account", "a"), Web: w.Client()}
+	return a, h
+}
+
+func settle(t *testing.T, a *App, name string) *job {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		for _, i := range a.State().Instances {
+			if i.Name == name && (i.Job == nil || i.Job.Error != "") {
+				return i.Job
+			}
+		}
+	}
+	t.Fatal("never finished")
+	return nil
+}
+
+func TestCreateAddAndPlay(t *testing.T) {
+	a, h := newLauncher(t)
+	var asked [][]string
+	h.start = func(args []string, line func([]byte)) error {
+		asked = append(asked, args)
+		line([]byte(`{"stage":"Downloading Java","done":1,"total":4}`))
+		if args[0] == "play" {
+			line([]byte(`{"error":"no luck"}`))
+			return errors.New("exit status 1")
+		}
+		return nil
+	}
+	name := call(t, a, "create", map[string]string{"text": "", "minecraft": "1.21.4", "loader": "Fabric", "loaderVersion": "0.16.10"})
+	if name != "Fabric 1.21.4" {
+		t.Fatal(name)
+	}
+	if j := settle(t, a, "Fabric 1.21.4"); j != nil {
+		t.Fatal(j.Error)
+	}
+	in := map[string]any{"instance": name, "kind": "mod", "project": "MAP"}
+	if r := call(t, a, "add", in).(addResult); len(r.Added) != 2 {
+		t.Fatal(r)
+	}
+	if list := call(t, a, "content", in).([]itemInfo); len(list) != 2 || list[0].Title != "Big Map" {
+		t.Fatal(list)
+	}
+	call(t, a, "play", in)
+	if j := settle(t, a, "Fabric 1.21.4"); j == nil || j.Error != "no luck" {
+		t.Fatal("the reason is not shown", j)
+	}
+	call(t, a, "cancel", in)
+	if j := settle(t, a, "Fabric 1.21.4"); j != nil {
+		t.Fatal("the message stays")
+	}
+	if len(asked) != 2 || strings.Join(asked[1], " ") != "play --instance Fabric 1.21.4 --json" {
+		t.Fatal(asked)
+	}
+	call(t, a, "delete", in)
+	if len(a.State().Instances) != 2 {
+		t.Fatal("not deleted")
+	}
+}
+
+func TestLauncherRefuses(t *testing.T) {
+	a, h := newLauncher(t)
+	for method, args := range map[string]string{
+		"create":      `{"text":"..\\x","minecraft":"1.21.4","loader":"Vanilla"}`,
+		"play":        `{"instance":"My Pack"}`, // Modrinth App's
+		"delete":      `{"instance":"My Pack"}`,
+		"content":     `{"instance":"../own"}`,
+		"icon":        `{"text":"https://evil.example/x.png"}`,
+		"page":        `{"kind":"https://evil.example"}`,
+		"clientId":    `{"text":"nonsense"}`,
+		"openContent": `{"instance":"My Pack","kind":"mod"}`,
+	} {
+		if _, err := a.Call(method, args); err == nil {
+			t.Errorf("%s %s accepted", method, args)
+		}
+	}
+	if len(h.opened) != 0 {
+		t.Fatal(h.opened)
 	}
 }

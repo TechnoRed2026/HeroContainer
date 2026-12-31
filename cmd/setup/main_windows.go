@@ -67,7 +67,6 @@ func ask(s *install.Setup) error {
 	if err := s.Install(true); err != nil {
 		return err
 	}
-	window.Message("HeroContainer Setup", "Installed. In Modrinth: Settings, Instance defaults, Wrapper hook, enter:\n\n"+
-		s.WrapperLine()+"\n\n(Press Ctrl+C here to copy this text.)", false)
+	window.Message("HeroContainer Setup", "Installed. You find HeroContainer in the Start menu.", false)
 	return nil
 }

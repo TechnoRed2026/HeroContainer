@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -27,9 +28,10 @@ const version = appversion.Number
 const usage = `HeroContainer ` + version + `
 
   herocontainer                          open the menu
-  herocontainer list                     Modrinth instances
-  herocontainer setup                    how to start a game in the sandbox
-  herocontainer run --instance <name>    wait for that game to start and watch it
+  herocontainer list                     your instances
+  herocontainer play --instance <name>   download what is missing and start the game
+  herocontainer install --instance <name>  only download what is missing
+  herocontainer run --instance <name>    play, or watch a game Modrinth App starts
   herocontainer run --instance <name> --dry-run   show its rules, start nothing
   herocontainer status                   sandboxed games, running and ended
   herocontainer stop [--instance <name>] end a sandboxed game
@@ -40,11 +42,12 @@ const usage = `HeroContainer ` + version + `
 
   --java <javaw.exe or java.exe>         use this Java (selftest, dry-run)
 
-Other programs, without Modrinth:
+Other programs:
   herocontainer init <folder>            write a config file
   herocontainer run <config> [--dry-run] run what the config names
 
-Used by Modrinth's Wrapper box:
+Games started by Modrinth App (optional):
+  herocontainer setup                    how to put them in the sandbox
   herocontainerw wrap [--dry-run] [--java <javaw.exe>] <java> <arguments...>
 `
 
@@ -109,7 +112,7 @@ type flags struct {
 	java     string
 	dryRun   bool
 	all      bool
-	json     bool // selftest results for the window
+	json     bool // results and progress for the window
 }
 
 func parse(args []string) (f flags, ok bool) {
@@ -157,6 +160,10 @@ func (f flags) valid() bool {
 		if f.instance == "" {
 			words = 2
 		}
+	case "play", "install":
+		if f.instance == "" {
+			return false
+		}
 	case "list", "setup", "status", "stop", "cleanup", "selftest", "version", "help":
 	default:
 		return false
@@ -164,14 +171,14 @@ func (f flags) valid() bool {
 	switch {
 	case len(f.words) != words:
 		return false
-	case f.instance != "" && command != "run" && command != "stop" && command != "setup":
+	case f.instance != "" && !slices.Contains([]string{"run", "play", "install", "stop", "setup"}, command):
 		return false
 	// --dry-run must never start or change anything, whatever else was typed.
 	case f.dryRun && command != "run" && command != "selftest":
 		return false
 	case f.all && command != "cleanup":
 		return false
-	case f.json && (command != "selftest" || f.dryRun):
+	case f.json && (f.dryRun || !slices.Contains([]string{"selftest", "play", "install"}, command)):
 		return false
 	case f.java == "":
 		return true
@@ -246,6 +253,8 @@ func execute(ctx context.Context, f flags, out, errOut io.Writer) error {
 	case "":
 		selftest.JavaPath = f.java
 		return tui.Run(version, l)
+	case "play", "install":
+		return play(ctx, l, f.instance, command == "play", f.json, out, errOut)
 	case "list":
 		entries, err := l.Instances()
 		if err != nil {
@@ -264,6 +273,9 @@ func execute(ctx context.Context, f flags, out, errOut io.Writer) error {
 			}
 			fmt.Fprint(out, plan)
 			return nil
+		}
+		if entry.Own != nil {
+			return play(ctx, l, entry.Name, true, false, out, errOut)
 		}
 		fmt.Fprintf(out, "HeroContainer cannot press Play for you: Modrinth has no safe way to be told to.\n\n%s\nWaiting for %q to start (Ctrl+C to stop waiting)...\n", launcher.Setup(`"`+entry.Name+`"`), entry.Name)
 		return l.Follow(ctx, entry.Dir, out)
@@ -331,9 +343,58 @@ func execute(ctx context.Context, f flags, out, errOut io.Writer) error {
 	return nil
 }
 
+// play installs and starts one of HeroContainer's own instances.
+func play(ctx context.Context, l *launcher.Launcher, name string, start, asJSON bool, out, errOut io.Writer) error {
+	last := ""
+	l.Events = func(e launcher.Event) {
+		if e.Stage != "" && e.Stage != last {
+			last = e.Stage
+			fmt.Fprintln(errOut, e.Stage)
+		}
+	}
+	if asJSON {
+		lines := json.NewEncoder(out)
+		l.Events = func(e launcher.Event) { lines.Encode(e) } // the window may be gone; the game goes on
+	}
+	fail := func(err error) error {
+		if asJSON {
+			l.Events(launcher.Event{Error: err.Error()})
+			return exitCode(1)
+		}
+		return err
+	}
+	if !start {
+		if _, err := l.Prepare(ctx, name); err != nil {
+			return fail(err)
+		}
+		return nil
+	}
+	log, err := l.OpenLog(name)
+	if err != nil {
+		return fail(err)
+	}
+	defer log.Close()
+	l.Stdout, l.Stderr = log, log
+	if !asJSON {
+		l.Stderr = io.MultiWriter(log, errOut)
+	}
+	code, err := l.Play(ctx, name)
+	if err != nil {
+		// herocontainerw.exe has no console to print to.
+		if self, _ := os.Executable(); strings.EqualFold(filepath.Base(self), "herocontainerw.exe") {
+			showError("The game was not started.\n\n" + err.Error())
+		}
+		return fail(err)
+	}
+	if code != 0 {
+		return exitCode(code)
+	}
+	return nil
+}
+
 func table(entries []launcher.Entry) string {
 	if len(entries) == 0 {
-		return "No instances found. If you moved Modrinth's folder, set profiles = \"...\" in settings.toml.\n"
+		return "No instances yet. Create one in the HeroContainer window.\n"
 	}
 	var b strings.Builder
 	for _, e := range entries {

@@ -66,7 +66,8 @@ func describeJava(exe string) (javaRuntime, error) {
 	return j, nil
 }
 
-// findJava returns JavaPath, or the newest build of each version Modrinth has.
+// findJava returns JavaPath, or the newest build of each version that was
+// downloaded by HeroContainer or Modrinth App.
 func findJava() ([]javaRuntime, error) {
 	if JavaPath != "" {
 		j, err := describeJava(JavaPath)
@@ -76,8 +77,12 @@ func findJava() ([]javaRuntime, error) {
 		return []javaRuntime{j}, nil
 	}
 	byMajor := map[int]javaRuntime{}
-	for _, app := range []string{"ModrinthApp", "com.modrinth.theseus"} {
-		found, _ := filepath.Glob(filepath.Join(os.Getenv("APPDATA"), app, "meta", "java_versions", "*", "bin", "java.exe"))
+	for _, dir := range []string{
+		filepath.Join(os.Getenv("APPDATA"), "ModrinthApp", "meta", "java_versions"),
+		filepath.Join(os.Getenv("APPDATA"), "com.modrinth.theseus", "meta", "java_versions"),
+		filepath.Join(os.Getenv("LOCALAPPDATA"), "HeroContainer", "meta", "java"),
+	} {
+		found, _ := filepath.Glob(filepath.Join(dir, "*", "bin", "java.exe"))
 		for _, exe := range found {
 			if j, err := describeJava(exe); err == nil {
 				byMajor[j.major] = j
@@ -91,14 +96,14 @@ func findJava() ([]javaRuntime, error) {
 	return out, nil
 }
 
-// NewestJava is the newest Java that Modrinth has downloaded.
+// NewestJava is the newest Java that was downloaded.
 func NewestJava() (string, error) {
 	javas, err := findJava()
 	if err != nil {
 		return "", err
 	}
 	if len(javas) == 0 {
-		return "", errors.New("Modrinth has no Java yet: pass one with --java")
+		return "", errors.New("no Java was downloaded yet: install a game first, or pass one with --java")
 	}
 	return javas[len(javas)-1].exe, nil
 }

@@ -46,6 +46,7 @@ var protectedUnderHome = []Protected{
 	{"AppData/Roaming/ModrinthApp/app.db-wal", "Modrinth account tokens"},
 	{"AppData/Roaming/ModrinthApp/app.db-shm", "Modrinth account tokens"},
 	{"AppData/Roaming/com.modrinth.theseus/app.db", "Modrinth account tokens"},
+	{"AppData/Local/HeroContainer/account", "HeroContainer account tokens"},
 	{"AppData/Roaming/PrismLauncher/accounts.json", "Prism account tokens"},
 	{"AppData/Roaming/.minecraft/launcher_accounts.json", "Minecraft account tokens"},
 	{"AppData/Roaming/.minecraft/launcher_accounts_microsoft_store.json", "Minecraft account tokens"},

@@ -31,9 +31,19 @@ type Options struct {
 
 // Settings is settings.toml.
 type Settings struct {
-	Profiles string             `toml:"profiles,omitempty"` // Modrinth's instances, if moved
+	ClientID string             `toml:"client_id,omitempty"`    // for the Microsoft sign-in
+	Modrinth *bool              `toml:"modrinth_app,omitempty"` // also list Modrinth App's instances
+	Profiles string             `toml:"profiles,omitempty"`     // Modrinth's instances, if moved
 	Defaults Options            `toml:"defaults,omitempty"`
 	Instance map[string]Options `toml:"instance,omitempty"`
+}
+
+// ShowModrinth reports whether Modrinth App's instances are listed too.
+func (s Settings) ShowModrinth() bool {
+	if s.Modrinth != nil {
+		return *s.Modrinth
+	}
+	return s.Profiles != ""
 }
 
 // Effective is what actually applies to one instance.
@@ -169,7 +179,8 @@ type Saved struct {
 	Natives  string   `json:"natives,omitempty"`
 	LogConf  string   `json:"log_conf,omitempty"`
 	Versions []string `json:"versions,omitempty"`
-	Command  []string `json:"command"` // redacted
+	Command  []string `json:"command"`       // redacted
+	Own      bool     `json:"own,omitempty"` // started by HeroContainer itself
 }
 
 // Record is the last sandboxed launch of one instance.
@@ -209,6 +220,27 @@ func (s Store) SaveRecord(r Record) error {
 		return err
 	}
 	return writeFile(file, data)
+}
+
+// Forget removes the record and the settings of an instance that was deleted.
+func (s Store) Forget(identity, name string) error {
+	file, err := s.recordFile(identity)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	c, err := s.Settings()
+	if err != nil {
+		return err
+	}
+	k := c.key(name)
+	if _, ok := c.Instance[k]; !ok {
+		return nil
+	}
+	delete(c.Instance, k)
+	return s.SaveSettings(c)
 }
 
 // Records returns every saved record, newest first. Damaged ones are skipped.

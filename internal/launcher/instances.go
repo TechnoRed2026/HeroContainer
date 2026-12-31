@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"herocontainer/internal/modrinth"
+	"herocontainer/internal/profile"
 	"herocontainer/internal/sandbox"
 	"herocontainer/internal/store"
 )
@@ -26,8 +28,8 @@ func (l *Launcher) Profiles() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(records) > 0 {
-		dir := filepath.Dir(records[0].Dir)
+	if i := slices.IndexFunc(records, func(r store.Record) bool { return !r.Saved.Own }); i >= 0 {
+		dir := filepath.Dir(records[i].Dir)
 		if _, err := os.Stat(dir); err == nil {
 			return dir, nil
 		}
@@ -42,6 +44,7 @@ func (l *Launcher) Profiles() (string, error) {
 // Entry is one instance with everything known about it.
 type Entry struct {
 	modrinth.Instance
+	Own      *profile.Profile // nil for an instance of Modrinth App
 	Info     modrinth.Info
 	Verified bool          // Info comes from a launch, not from the game's log
 	Java     string        // version, "" when unknown
@@ -49,21 +52,32 @@ type Entry struct {
 	Running  bool
 }
 
-// Instances lists what Modrinth has installed.
+// Instances lists HeroContainer's own instances, then those of Modrinth App when
+// they are wanted.
 func (l *Launcher) Instances() ([]Entry, error) {
-	profiles, err := l.Profiles()
+	own, err := l.ownInstances()
 	if err != nil {
 		return nil, err
 	}
-	all, err := modrinth.List(profiles)
+	settings, err := l.Store.Settings()
 	if err != nil {
 		return nil, err
+	}
+	var all []modrinth.Instance
+	if settings.ShowModrinth() {
+		profiles, err := l.Profiles()
+		if err != nil {
+			return nil, err
+		}
+		if all, err = modrinth.List(profiles); err != nil {
+			return own, err
+		}
 	}
 	records, err := l.Store.Records()
 	if err != nil {
 		return nil, err
 	}
-	var out []Entry
+	out := own
 	for _, in := range all {
 		e := Entry{Instance: in, Info: in.Guess}
 		if i := slices.IndexFunc(records, func(r store.Record) bool { return modrinth.Same(r.Dir, in.Dir) }); i >= 0 {
@@ -79,8 +93,12 @@ func (l *Launcher) Instances() ([]Entry, error) {
 // Find returns the one instance called name.
 func (l *Launcher) Find(name string) (Entry, error) {
 	entries, err := l.Instances()
-	if err != nil {
+	if err != nil && len(entries) == 0 {
 		return Entry{}, err
+	}
+	// An own instance wins over one of Modrinth App with the same name.
+	if i := slices.IndexFunc(entries, func(e Entry) bool { return e.Own != nil && strings.EqualFold(e.Name, name) }); i >= 0 {
+		return entries[i], nil
 	}
 	plain := make([]modrinth.Instance, len(entries))
 	for i, e := range entries {

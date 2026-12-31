@@ -29,7 +29,7 @@ const (
 	sChecks
 )
 
-var menu = []string{"Launch Minecraft", "Select Modrinth Instance", "Sandbox Settings", "Security Self-Test",
+var menu = []string{"Launch Minecraft", "Select Instance", "Sandbox Settings", "Security Self-Test",
 	"Running Instances", "Diagnostics", "Cleanup", "Exit"}
 
 var buttons = []string{"Launch Sandboxed", "Dry Run", "Back"}
@@ -330,6 +330,13 @@ func (a app) press() (tea.Model, tea.Cmd) {
 		a.watch, a.state, a.at = a.l.Watch(e.Dir), launcher.State{}, sLaunch
 		a.refresh()
 		a.say("waiting for you to press Play in Modrinth")
+		if e.Own != nil && !e.Running {
+			if err := launcher.Spawn(e.Name); err != nil {
+				a.fail(err)
+				return a, nil
+			}
+			a.say("starting; the first time it downloads the game, which takes a while")
+		}
 	case 1:
 		plan, err := a.l.DryRun(e.Instance, "")
 		if err != nil {
@@ -492,10 +499,9 @@ func (a app) View() string {
 				unknown(e.Info.Loader), e.Info.Minecraft, e.Mods), i == a.pick, inner))
 		}
 		if len(lines) == 0 {
-			lines = wrapped("No instances found. If you moved Modrinth's folder, add this to "+
-				a.l.Store.SettingsFile()+":\n\nprofiles = 'D:\\path\\to\\profiles'", inner)
+			lines = wrapped("No instances yet. Create one in the HeroContainer window.", inner)
 		}
-		body = panel(a.w, h, "MODRINTH INSTANCES", lines, a.pick)
+		body = panel(a.w, h, "INSTANCES", lines, a.pick)
 		keys = []string{key("↑↓", "select"), key("enter", "choose"), key("esc", "back")}
 	case sInstance:
 		body = a.instancePage(h)
@@ -654,6 +660,10 @@ func (a app) launchPage(h int) string {
 		text := launcher.Describe(*s.Record, s.Running, time.Now())
 		lines = plainLines(strings.Split(strings.TrimRight(text, "\n"), "\n"), inner)
 	default:
+		if e, ok := a.entry(); ok && e.Own != nil {
+			lines = wrapped("Getting the game ready and starting it in the sandbox. The first time it is downloaded, which takes a while.", inner)
+			break
+		}
 		lines = wrapped(launcher.Setup(`"`+a.chosen+`"`), inner)
 	}
 	return panel(a.w, h, "LAUNCH · "+a.chosen, lines, 0)

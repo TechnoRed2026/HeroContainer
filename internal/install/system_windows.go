@@ -185,7 +185,7 @@ func (u *Uninstaller) Ask() error {
 	if err := u.run(false); err != nil {
 		return err
 	}
-	window.Message("Uninstall HeroContainer", "Removed. Now clear the Wrapper hook in Modrinth, or games will not start.", false)
+	window.Message("Uninstall HeroContainer", "Removed. If you put HeroContainer into Modrinth App's Wrapper hook, clear it there, or its games will not start.", false)
 	return nil
 }
 

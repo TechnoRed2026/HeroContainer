@@ -3,8 +3,6 @@ package install
 import (
 	"context"
 	"io/fs"
-	"os"
-	"path/filepath"
 
 	"herocontainer/internal/selftest"
 	"herocontainer/internal/window"
@@ -19,23 +17,15 @@ type Setup struct {
 
 // Info is what the setup page starts with.
 type Info struct {
-	Version     string `json:"version"`
-	Dir         string `json:"dir"`
-	Old         bool   `json:"old"`
-	Modrinth    bool   `json:"modrinth"`
-	WrapperLine string `json:"wrapperLine"`
+	Version string `json:"version"`
+	Dir     string `json:"dir"`
+	Old     bool   `json:"old"`
 }
 
 type testSummary struct {
 	OK      bool     `json:"ok"`
 	Summary string   `json:"summary"`
 	Failed  []string `json:"failed"`
-}
-
-// WrapperLine is what goes into Modrinth's Wrapper hook. Modrinth splits the
-// line like a Unix shell, so the path uses forward slashes.
-func (s *Setup) WrapperLine() string {
-	return `"` + filepath.ToSlash(filepath.Join(s.Paths.Dir, "herocontainerw.exe")) + `" wrap`
 }
 
 // Install does the whole installation.
@@ -61,10 +51,7 @@ func (s *Setup) Call(method, args string) (any, error) {
 	host := window.Host{Dir: s.Paths.Dir}
 	switch method {
 	case "setup":
-		return Info{
-			Version: s.Version, Dir: s.Paths.Dir, Old: s.Paths.Installed(),
-			Modrinth: window.ModrinthExe() != "" || modrinthData(), WrapperLine: s.WrapperLine(),
-		}, nil
+		return Info{Version: s.Version, Dir: s.Paths.Dir, Old: s.Paths.Installed()}, nil
 	case "install":
 		return nil, s.Install(r.Value)
 	case "selftest":
@@ -79,21 +66,8 @@ func (s *Setup) Call(method, args string) (any, error) {
 			}
 		}
 		return t, nil
-	case "copy":
-		return nil, host.Copy(r.Text)
-	case "openModrinth":
-		return nil, host.OpenModrinth()
 	case "openApp":
 		return nil, s.OpenApp()
 	}
 	return nil, errUnknown
-}
-
-func modrinthData() bool {
-	appData := os.Getenv("APPDATA")
-	if appData == "" {
-		return false
-	}
-	_, err := os.Stat(filepath.Join(appData, "ModrinthApp"))
-	return err == nil
 }

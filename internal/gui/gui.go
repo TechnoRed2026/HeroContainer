@@ -28,6 +28,11 @@ type Host interface {
 	OpenModrinth() error
 	OpenFolder(dir string) error
 	SelfTest(ctx context.Context) (selftest.Report, error)
+	// Start runs herocontainer.exe with these arguments and hands over each
+	// line it prints. It returns when the program has ended.
+	Start(ctx context.Context, args []string, line func([]byte)) error
+	// OpenPage opens a website in the browser. Only this program chooses which.
+	OpenPage(address string) error
 	NewestJava() (string, error)
 }
 
@@ -41,6 +46,11 @@ type App struct {
 	mu       sync.Mutex // settings and everything below
 	watchers map[string]*launcher.Watcher
 	test     testState
+	jobs     map[string]*job
+	login    loginState
+	endLogin context.CancelFunc // ends a sign-in that is waiting
+	logins   int                // counts sign-ins, so an old one cannot change a new one
+	icons    map[string]string
 }
 
 type testState struct {
@@ -90,7 +100,13 @@ type instanceInfo struct {
 	Disabled      int         `json:"disabled"`
 	Running       bool        `json:"running"`
 	Choices       choices     `json:"choices"`
-	Own           bool        `json:"own"`
+	Own           bool        `json:"own"`      // has permissions of its own
+	Modrinth      bool        `json:"modrinth"` // belongs to Modrinth App
+	Memory        int         `json:"memory"`
+	Worlds        int         `json:"worlds"`
+	Icon          string      `json:"icon"`
+	Pack          string      `json:"pack"`
+	Job           *job        `json:"job"`
 	Last          *launchInfo `json:"last"`
 }
 
@@ -109,6 +125,11 @@ type State struct {
 	Defaults     choices        `json:"defaults"`
 	Leftovers    int            `json:"leftovers"`
 	Test         testState      `json:"test"`
+	Account      string         `json:"account"` // the player's name, or ""
+	ClientID     string         `json:"clientId"`
+	Login        loginState     `json:"login"`
+	ShowModrinth bool           `json:"showModrinth"`
+	Adding       []job          `json:"adding"` // modpacks being installed
 }
 
 func effective(e store.Effective) choices {
@@ -137,7 +158,7 @@ func (a *App) State() State {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := State{Version: a.Version, DataDir: a.Launcher.Store.Dir, Test: a.test,
-		Instances: []instanceInfo{}, Launches: []launchInfo{}, Unprotected: []string{}}
+		Instances: []instanceInfo{}, Launches: []launchInfo{}, Unprotected: []string{}, Adding: []job{}, Login: a.login}
 	s.WrapperLine, s.WrapperFound = a.Wrapper()
 	problem := func(err error) {
 		if err != nil && s.Problem == "" {
@@ -147,11 +168,23 @@ func (a *App) State() State {
 	settings, err := a.Launcher.Store.Settings()
 	problem(err)
 	s.Defaults, s.ProfilesSet = effective(settings.For("")), settings.Profiles
-	s.Profiles, err = a.Launcher.Profiles()
-	problem(err)
+	s.ClientID, s.ShowModrinth = settings.ClientID, settings.ShowModrinth()
+	if s.ShowModrinth {
+		s.Profiles, err = a.Launcher.Profiles()
+		problem(err)
+	}
+	s.Account = a.account(problem)
+	for name, j := range a.jobs {
+		if j.Pack {
+			j := *j
+			j.Name = name
+			s.Adding = append(s.Adding, j)
+		}
+	}
+	slices.SortFunc(s.Adding, func(x, y job) int { return strings.Compare(x.Title, y.Title) })
 	entries, err := a.Launcher.Instances()
 	if errors.Is(err, os.ErrNotExist) {
-		err = errors.New("Modrinth's instances were not found. Install Modrinth App and create an instance, or set the folder in Settings")
+		err = errors.New("Modrinth App's instances were not found. Turn them off in Settings, or set their folder there")
 	}
 	problem(err)
 	now := time.Now()
@@ -160,7 +193,17 @@ func (a *App) State() State {
 		i := instanceInfo{
 			Name: e.Name, Minecraft: e.Info.Minecraft, Loader: e.Info.Loader, LoaderVersion: e.Info.LoaderVersion,
 			Java: e.Java, JavaSetting: set.Java, Verified: e.Verified, Mods: e.Mods, Disabled: e.Disabled,
-			Running: e.Running, Choices: effective(set), Own: settings.Own(e.Name),
+			Running: e.Running, Choices: effective(set), Own: settings.Own(e.Name), Modrinth: e.Own == nil,
+		}
+		if e.Own != nil {
+			i.Memory, i.Worlds = e.Own.MB(), a.Launcher.Own.Worlds(e.Name)
+			if e.Own.Pack != nil {
+				i.Icon, i.Pack = e.Own.Pack.Icon, strings.TrimSpace(e.Own.Pack.Title+" "+e.Own.Pack.Number)
+			}
+			if j := a.jobs[e.Name]; j != nil && !j.Pack {
+				j := *j
+				i.Job = &j
+			}
 		}
 		if e.Last != nil {
 			l := describe(*e.Last, now)
@@ -168,8 +211,11 @@ func (a *App) State() State {
 		}
 		s.Instances = append(s.Instances, i)
 
-		// Watch every instance, so a game that starts without the sandbox is
-		// noticed while the window is open.
+		if e.Own != nil {
+			continue // HeroContainer starts these itself
+		}
+		// Watch Modrinth App's instances, so a game that starts without the
+		// sandbox is noticed while the window is open.
 		if a.watchers == nil {
 			a.watchers = map[string]*launcher.Watcher{}
 		}
@@ -198,6 +244,15 @@ type request struct {
 	Value    bool   `json:"value"`
 	Text     string `json:"text"`
 	Identity string `json:"identity"`
+
+	Minecraft     string `json:"minecraft"`
+	Loader        string `json:"loader"`
+	LoaderVersion string `json:"loaderVersion"`
+	Kind          string `json:"kind"`
+	Project       string `json:"project"`
+	Sort          string `json:"sort"`
+	Offset        int    `json:"offset"`
+	Number        int    `json:"number"`
 }
 
 // Call runs one request of the page. The page can only name instances and
@@ -252,7 +307,7 @@ func (a *App) Call(method string, args string) (any, error) {
 		}
 		return nil, a.Host.OpenFolder(e.Dir)
 	}
-	return nil, fmt.Errorf("unknown request %q", method)
+	return a.launcherCall(method, r)
 }
 
 func (a *App) change(edit func(*store.Settings) error) error {

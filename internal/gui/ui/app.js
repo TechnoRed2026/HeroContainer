@@ -37,6 +37,14 @@ const ICONS = {
   folder: 'M3 6h6l2 2h10v11H3z',
   stop: 'M7 7h10v10H7z',
   file: 'M6 3h8l4 4v14H6zM14 3v4h4',
+  plus: 'M12 5v14M5 12h14',
+  box: 'M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9',
+  down: 'M12 4v11M7 11l5 5 5-5M5 20h14',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 20c1-4 4-5.500 7.500-5.500s6.500 1.500 7.500 5.500',
+  trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
+  back: 'M14 6l-6 6 6 6',
+  next: 'M10 6l6 6-6 6',
+  refresh: 'M19 8a8 8 0 1 0 1 6M20 4v5h-5',
   window: 'M14 4h6v6M20 4l-8 8M18 14v6H4V6h6',
 };
 function svg(d, box) {
@@ -92,8 +100,31 @@ function color(name) {
   return COLORS[n % COLORS.length];
 }
 function tile(i, big) {
-  return h('span', {class: 'tile' + (big ? ' big' : ''), style: '--c:' + color(i.name)},
-    [...i.name.trim()][0]?.toUpperCase() || '?', i.running && !big ? h('i', {class: 'dot on'}) : null);
+  return h('span', {class: 'tile' + (big ? ' big' : ''), style: '--c:' + color(i.name), 'data-art': i.icon || ''},
+    art(i.icon) || [...i.name.trim()][0]?.toUpperCase() || '?', i.running && !big ? h('i', {class: 'dot on'}) : null);
+}
+
+// Pictures come from the program, which only fetches them from Modrinth. Until
+// one is there, its place shows a letter.
+const pictures = new Map(); // address to data, or null while it is on its way
+const queue = [];
+let fetching = 0;
+function art(address) {
+  if (!address) return null;
+  const have = pictures.get(address);
+  if (have) return h('img', {src: have, alt: '', draggable: false});
+  if (have === undefined) { pictures.set(address, null); queue.push(address); fetchArt(); }
+  return null;
+}
+function fetchArt() {
+  while (fetching < 6 && queue.length) {
+    const address = queue.shift();
+    fetching++;
+    call('icon', {text: address}).then(data => {
+      pictures.set(address, data);
+      for (const t of document.querySelectorAll('[data-art]')) if (t.dataset.art === address) t.replaceChildren(art(address));
+    }).catch(() => {}).finally(() => { fetching--; fetchArt(); });
+  }
 }
 
 // ───────────── window buttons and theme ─────────────
@@ -115,7 +146,7 @@ function buildWindowButtons() {
   edge('n', 'resize-top'), edge('nw', 'resize-topleft'), edge('ne', 'resize-topright'));
   // empty parts of the top strip move the window, as a title bar would
   document.addEventListener('mousedown', e => {
-    if (e.button !== 0 || e.clientY > 54 || e.target.closest('button,input,a,.edge')) return;
+    if (e.button !== 0 || e.clientY > 54 || e.target.closest('button,input,select,a,dialog,.edge')) return;
     if (e.detail === 2) windowDo('zoom'); else windowDo('drag');
   });
 }
@@ -128,20 +159,28 @@ applyTheme();
 // ───────────── the app ─────────────
 
 let S = null;
-let view = 'home', selected = '', query = '';
+let view = 'home', selected = '', tab = 'content', query = '';
 let rules = null;      // {name, text} of the last dry run
+let log = null;        // {name, text} of the last game log
 let report = '';       // diagnostics text
 let shown = '';        // what is on screen, so an unchanged state is not redrawn
 
 const running = () => S.launches.filter(l => l.running);
 const instance = () => S.instances.find(i => i.name === selected);
-const versions = i => [i.minecraft ? 'Minecraft ' + i.minecraft : '', i.loader ? i.loader : ''].filter(Boolean).join(' · ') || 'Version unknown';
+const versions = i => [i.minecraft || '', i.loader && i.loader !== 'Vanilla' ? i.loader : ''].filter(Boolean).join(' · ') || 'Version unknown';
+const busy = i => i.job && !i.job.error;
+const count = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'K' : String(n);
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 
-function go(v, name) {
-  view = v; selected = name || ''; rules = null; shown = '';
-  render();
+function redraw() { shown = ''; render(); }
+
+function go(v, name, t) {
+  view = v; selected = name || ''; rules = log = null; tab = t || 'content';
+  if (v === 'instance') loadContent();
+  if (v === 'packs' || v === 'add') openBrowse(v === 'packs' ? 'modpack' : t || 'mod');
+  redraw();
   document.getElementById('view').scrollTop = 0;
-  if (v === 'diagnostics') call('diagnostics').then(t => { report = t; shown = ''; render(); }).catch(fail);
+  if (v === 'diagnostics') call('diagnostics').then(text => { report = text; redraw(); }).catch(fail);
 }
 
 function buildShell() {
@@ -154,46 +193,73 @@ function buildShell() {
       h('nav', {id: 'nav'}),
       h('p', {class: 'sidehead'}, 'Instances'),
       h('div', {id: 'list'}),
-      h('div', {class: 'sidefoot'}, btn('Open Modrinth', () => call('openModrinth').catch(fail), 'primary', 'play'))),
+      h('div', {id: 'who'})),
     h('main', {}, h('div', {class: 'strip'}), h('div', {id: 'view'})));
 }
 
 function drawSide() {
-  const nav = (id, label, ic, count) => h('button', {type: 'button', class: 'nav', 'aria-current': String(view === id), onclick: () => go(id)},
-    icon(ic), label, count ? h('span', {class: 'count'}, String(count)) : null);
+  const nav = (id, label, ic, n) => h('button', {type: 'button', class: 'nav', 'aria-current': String(view === id), onclick: () => go(id)},
+    icon(ic), label, n ? h('span', {class: 'count'}, String(n)) : null);
   document.getElementById('nav').replaceChildren(
-    nav('home', 'Home', 'home'), nav('running', 'Running', 'play', running().length),
-    nav('selftest', 'Self-test', 'shield'), nav('settings', 'Settings', 'gear'), nav('diagnostics', 'Diagnostics', 'pulse'));
+    nav('home', 'Library', 'home'), nav('packs', 'Modpacks', 'box'), nav('running', 'Running', 'play', running().length),
+    nav('settings', 'Settings', 'gear'), nav('selftest', 'Self-test', 'shield'), nav('diagnostics', 'Diagnostics', 'pulse'));
   const found = S.instances.filter(i => i.name.toLowerCase().includes(query));
   document.getElementById('list').replaceChildren(...(found.length ? found.map(i =>
-    h('button', {type: 'button', class: 'item', 'aria-current': String(view === 'instance' && selected === i.name), onclick: () => go('instance', i.name)},
-      tile(i), h('div', {class: 'who'}, h('b', {}, i.name), h('small', {}, versions(i))))) :
+    h('button', {type: 'button', class: 'item', 'aria-current': String((view === 'instance' || view === 'add') && selected === i.name), onclick: () => go('instance', i.name)},
+      tile(i), h('div', {class: 'who'}, h('b', {}, i.name), h('small', {}, busy(i) ? i.job.stage + '…' : versions(i) + (i.modrinth ? ' · Modrinth App' : ''))))) :
     [h('div', {class: 'none'}, S.instances.length ? 'No match' : 'No instances yet')]));
+  document.getElementById('who').replaceChildren(
+    h('button', {type: 'button', class: 'item account', onclick: accountDialog},
+      h('span', {class: 'tile face'}, S.account ? [...S.account][0].toUpperCase() : icon('user')),
+      h('div', {class: 'who'}, h('b', {}, S.account || 'Not signed in'), h('small', {}, S.account ? 'Minecraft account' : 'Plays the demo'))));
 }
 
 function render() {
   if (!S) return;
   if (!document.getElementById('side')) buildShell();
-  if (view === 'instance' && !instance()) view = 'home';
-  const now = JSON.stringify([view, selected, S, rules, report]);
+  if ((view === 'instance' || view === 'add') && !instance()) view = 'home';
+  const now = JSON.stringify([view, selected, tab, S, rules, log, report, browse.stamp, held.stamp]);
   if (now === shown) return;
-  // never pull a field away from someone typing in it
-  if (shown && document.activeElement?.matches('#view input[type=text]')) return;
+  // never pull a field away from someone using it
+  const active = document.activeElement;
+  if (shown && active?.matches('#view input[type=text], #view select')) return;
   shown = now;
   drawSide();
   const v = document.getElementById('view');
   const top = v.scrollTop;
   v.replaceChildren(...alerts(), ...pages[view]().filter(Boolean));
   v.scrollTop = top;
+  if (active?.isConnected && active !== document.activeElement && active.matches('#view input')) active.focus();
 }
 
 function alerts() {
   const out = [];
   if (S.unprotected.length) out.push(banner('bad', 'warn', 'A game started WITHOUT the sandbox',
-    `${S.unprotected.join(', ')}: close it now, then check the Wrapper hook in Modrinth (Home shows how).`));
+    `${S.unprotected.join(', ')}: close it now, then check the Wrapper hook in Modrinth App (Settings shows how).`));
   if (S.problem) out.push(banner('warn', 'warn', 'Something needs attention', S.problem));
-  if (!S.wrapperFound) out.push(banner('bad', 'warn', 'herocontainerw.exe is missing', 'Run the installer again.'));
+  if (!S.wrapperFound) out.push(banner('bad', 'warn', 'Part of HeroContainer is missing', 'Run the installer again.'));
   return out;
+}
+
+function progress(j, key) {
+  if (j.error) return banner('bad', 'warn', 'That did not work', j.error, h('div', {class: 'actions'},
+    j.forge ? btn('Open Forge’s page', () => call('page', {kind: 'forge', minecraft: j.forge}).catch(fail), 'primary', 'window') : null,
+    btn('Dismiss', () => call('cancel', {instance: key}).then(refresh).catch(fail))));
+  const known = j.total > 0;
+  const part = known ? Math.min(100, Math.floor(100 * j.done / j.total)) : 0;
+  return h('div', {class: 'banner work'}, h('div', {class: 'grow'},
+    h('div', {class: 'line'}, h('b', {}, j.title + ' · ' + j.stage), h('span', {}, known ? part + ' %' : '')),
+    h('div', {class: 'bar' + (known ? '' : ' unknown'), role: 'progressbar', 'aria-label': j.stage, 'aria-valuenow': String(part)}, h('i', {style: 'width:' + part + '%'}))),
+  btn('Cancel', () => call('cancel', {instance: key}).then(refresh).catch(fail)));
+}
+
+const play = i => call('play', {instance: i.name}).then(refresh).catch(fail);
+const stopGame = l => call('stop', {identity: l.identity}).then(() => toast('Asked the game to stop')).catch(fail);
+
+function playButton(i, big) {
+  if (i.running) return btn(big ? 'Stop game' : 'Stop', () => stopGame(i.last), 'danger' + (big ? ' big' : ''), 'stop');
+  if (i.modrinth) return btn('Play in Modrinth', () => call('openModrinth').then(() => toast('Press Play on “' + i.name + '” in Modrinth')).catch(fail), big ? 'big' : '', 'window');
+  return btn('Play', () => play(i), 'primary' + (big ? ' big' : ''), 'play', {disabled: !!busy(i)});
 }
 
 function launchRow(l) {
@@ -205,72 +271,372 @@ function launchRow(l) {
   });
 }
 
-function setupSteps() {
+// ───────────── dialogs ─────────────
+
+function dialog(title, ...kids) {
+  const note = h('p', {class: 'formerror', role: 'alert', hidden: true});
+  const d = h('dialog', {'aria-label': title}, h('h1', {}, title), ...kids.flat(), note);
+  d.addEventListener('close', () => d.remove());
+  d.problem = e => { note.textContent = e ? e.message : ''; note.hidden = !e; };
+  document.body.append(d);
+  d.showModal();
+  return d;
+}
+const field = (label, control) => h('label', {class: 'field'}, h('span', {}, label), control);
+function options(select, list) { select.replaceChildren(...list.map(([value, label]) => h('option', {value}, label))); }
+
+function newDialog() {
+  const name = h('input', {type: 'text', maxLength: 60, spellcheck: false, placeholder: 'Chosen for you'});
+  const mc = h('select', {disabled: true}), loader = h('select', {disabled: true});
+  const snapshots = h('input', {type: 'checkbox', class: 'switch'});
+  const loaders = ['Fabric', 'NeoForge', 'Forge', 'Quilt', 'Vanilla'];
+  let picked = 'Fabric', all = [], turn = 0;
+  const chips = h('div', {class: 'tabs', role: 'group', 'aria-label': 'Mod loader'});
+  const hint = h('p', {class: 'note'});
+  const create = btn('Create', () => {
+    create.disabled = true; d.problem(null);
+    call('create', {text: name.value, minecraft: mc.value, loader: picked, loaderVersion: picked === 'Vanilla' ? '' : loader.value})
+      .then(async n => { d.close(); await refresh(); go('instance', n); }).catch(e => { d.problem(e); create.disabled = false; });
+  }, 'primary big', null, {disabled: true});
+  const drawChips = () => chips.replaceChildren(...loaders.map(l => h('button', {type: 'button', 'aria-pressed': String(l === picked), onclick: () => { picked = l; drawChips(); loadLoaders(); }}, l)));
+  const loadLoaders = () => {
+    const mine = ++turn;
+    d?.problem(null);
+    loaderField.hidden = picked === 'Vanilla';
+    hint.textContent = picked === 'Vanilla' ? 'The plain game. It cannot load mods.' :
+      picked === 'Forge' ? 'Forge asks launchers not to download it for you. You get its installer from their site; this instance will show how.' : '';
+    hint.hidden = !hint.textContent;
+    if (!mc.value) return;
+    create.disabled = loader.disabled = picked !== 'Vanilla';
+    if (picked === 'Vanilla') return;
+    options(loader, [['', 'Loading…']]);
+    call('loaderVersions', {loader: picked, minecraft: mc.value}).then(v => {
+      if (mine !== turn) return;
+      options(loader, v.length ? v.map((x, n) => [x, n ? x : x + ' (recommended)']) : [['', `Not available for ${mc.value}`]]);
+      create.disabled = loader.disabled = !v.length;
+    }).catch(e => { if (mine === turn) { options(loader, [['', 'Not loaded']]); d.problem(e); } });
+  };
+  const drawVersions = () => {
+    const keep = mc.value;
+    options(mc, all.filter(r => r.type === 'release' || (snapshots.checked && r.type === 'snapshot')).map(r => [r.id, r.id]));
+    if ([...mc.options].some(o => o.value === keep)) mc.value = keep;
+    loadLoaders();
+  };
+  mc.addEventListener('change', loadLoaders);
+  snapshots.addEventListener('change', drawVersions);
+  const loaderField = field('Loader version', loader);
+  let d;
+  drawChips();
+  d = dialog('New instance', field('Name', name),
+    h('div', {class: 'field'}, h('span', {}, 'Mod loader'), chips), hint,
+    field('Minecraft', mc), loaderField,
+    h('label', {class: 'field'}, h('span', {}, 'Show snapshots'), h('div', {}, snapshots)),
+    h('div', {class: 'actions end'}, btn('Cancel', () => d.close(), 'big'), create));
+  options(mc, [['', 'Loading…']]);
+  call('releases').then(r => { all = r; mc.disabled = false; drawVersions(); }).catch(e => { options(mc, [['', 'Not loaded']]); d.problem(e); });
+}
+
+function deleteDialog(i) {
+  const worlds = i.worlds ? `its ${plural(i.worlds, 'world')}` : 'its settings';
+  const d = dialog(`Delete “${i.name}”?`,
+    h('p', {class: 'sub'}, `This deletes the instance with ${worlds}, mods and screenshots. It cannot be undone.`),
+    h('div', {class: 'actions end'}, btn('Keep it', () => d.close(), 'big'),
+      btn('Delete', () => call('delete', {instance: i.name}).then(() => { d.close(); go('home'); refresh(); }).catch(d.problem), 'danger big', 'trash')));
+}
+
+let accountOpen = null; // the dialog, while it is open
+function accountDialog() {
+  const body = h('div', {class: 'stack'});
+  const d = dialog('Minecraft account', body, h('div', {class: 'actions end'}, btn('Close', () => d.close(), 'big')));
+  let last = '';
+  accountOpen = () => {
+    const now = JSON.stringify([S.account, S.clientId, S.login]);
+    if (now === last || body.contains(document.activeElement) && document.activeElement.matches('input')) return;
+    last = now;
+    body.replaceChildren(...accountBody(d).filter(Boolean));
+  };
+  d.addEventListener('close', () => { accountOpen = null; });
+  accountOpen();
+}
+
+function accountBody(d) {
+  const L = S.login;
+  if (L.code) return [
+    h('p', {class: 'sub'}, 'Type this code on Microsoft’s page and sign in there. This window notices when you are done.'),
+    h('div', {class: 'code'}, L.code),
+    h('div', {class: 'actions'}, btn('Copy code and open the page', () => call('copy', {text: L.code}).then(() => call('page', {kind: 'login'})).catch(d.problem), 'primary big', 'window'),
+      btn('Cancel', () => call('signInCancel').then(refresh).catch(d.problem), 'big'))];
+  if (L.busy) return [h('div', {class: 'actions'}, h('span', {class: 'spin'}), h('span', {class: 'sub'}, 'Asking Microsoft for a code…'))];
+  if (S.account) return [
+    group(row(S.account, 'Signed in. The sign-in is encrypted for your Windows user', btn('Sign out', () => call('signOut').then(refresh).catch(d.problem)))),
+    h('p', {class: 'note'}, 'Mods run in the same program as the game, so a bad mod can read the session it plays with. Only add mods you trust.')];
+  const id = h('input', {type: 'text', value: S.clientId, placeholder: 'Application (client) ID', spellcheck: false, 'aria-label': 'Application ID'});
+  const save = () => { d.problem(null); id.blur(); call('clientId', {text: id.value}).then(() => { toast('Saved'); refresh(); }).catch(d.problem); };
+  return [
+    L.error ? banner('bad', 'warn', 'Not signed in', L.error) : null,
+    S.clientId ? h('div', {class: 'actions'}, btn('Sign in with Microsoft', () => { d.problem(null); call('signIn').then(refresh).catch(d.problem); }, 'primary big', 'user')) :
+      h('p', {class: 'sub'}, 'Without an account, Minecraft starts as its free demo. To sign in, a launcher needs an application ID that Mojang has approved. HeroContainer has none yet, so you set up your own once:'),
+    group(h('ol', {class: 'steps'},
+      h('li', {}, h('div', {}, h('b', {}, 'Register an application at Microsoft'),
+        h('div', {class: 'sub'}, 'Account type: personal Microsoft accounts only. Then, under Authentication, allow public client flows.'),
+        h('div', {class: 'actions'}, btn('Open Microsoft Entra', () => call('page', {kind: 'azure'}).catch(d.problem), '', 'window')))),
+      h('li', {}, h('div', {}, h('b', {}, 'Ask Mojang to approve it'),
+        h('div', {class: 'sub'}, 'Until they do, Minecraft refuses the sign-in.'),
+        h('div', {class: 'actions'}, btn('Open the form', () => call('page', {kind: 'approval'}).catch(d.problem), '', 'window')))),
+      h('li', {}, h('div', {}, h('b', {}, 'Paste its ID here'), h('div', {class: 'actions wide'}, id, btn('Save', save)))))),
+  ];
+}
+
+// ───────────── finding mods and modpacks ─────────────
+
+const KINDS = {mod: 'Mods', resourcepack: 'Resource packs', shader: 'Shaders'};
+const ONE = {mod: 'mod', resourcepack: 'resource pack', shader: 'shader'};
+const browse = {kind: '', text: '', sort: 'relevance', offset: 0, hits: [], total: 0, loading: false, error: '', stamp: 0, turn: 0, adding: new Set()};
+let typing = 0;
+const searchBox = h('input', {type: 'search', 'aria-label': 'Search Modrinth', oninput: e => {
+  browse.text = e.target.value; browse.offset = 0;
+  clearTimeout(typing); typing = setTimeout(search, 350);
+}});
+
+function openBrowse(kind) {
+  Object.assign(browse, {kind, text: '', offset: 0, hits: [], total: 0});
+  searchBox.value = '';
+  searchBox.placeholder = kind === 'modpack' ? 'Search modpacks on Modrinth' : `Search ${KINDS[kind].toLowerCase()} on Modrinth`;
+  search();
+}
+
+function search() {
+  const mine = ++browse.turn;
+  browse.loading = true; browse.error = ''; browse.stamp++; render();
+  call('search', {kind: browse.kind, text: browse.text, sort: browse.sort, offset: browse.offset, instance: selected}).then(p => {
+    if (mine !== browse.turn) return;
+    browse.hits = p.hits || []; browse.total = p.total_hits;
+  }).catch(e => { if (mine === browse.turn) { browse.hits = []; browse.total = 0; browse.error = e.message; } })
+    .finally(() => { if (mine === browse.turn) { browse.loading = false; browse.stamp++; render(); } });
+}
+
+function addHit(hit) {
+  const kind = browse.kind, name = selected;
+  if (kind === 'modpack') {
+    call('add', {kind, project: hit.project_id, text: hit.title}).then(refresh).catch(fail);
+    return;
+  }
+  browse.adding.add(hit.project_id); browse.stamp++; render();
+  call('add', {kind, project: hit.project_id, instance: name}).then(r => {
+    const more = r.added.length - 1;
+    toast(r.note ? r.note : 'Added ' + r.added[0] + (more > 0 ? ` and ${plural(more, 'mod')} it needs` : ''), !!r.note);
+  }).catch(fail).finally(() => { browse.adding.delete(hit.project_id); browse.stamp++; loadContent(); });
+}
+
+function hitRow(hit) {
+  const pack = browse.kind === 'modpack';
+  const have = !pack && held.items.some(i => i.project === hit.project_id);
+  const adding = pack ? S.adding.some(j => j.name === 'pack:' + hit.project_id && !j.error) : browse.adding.has(hit.project_id);
+  return h('div', {class: 'row hit'}, tile({name: hit.title, icon: hit.icon_url}),
+    h('div', {class: 'grow'}, h('b', {}, hit.title, h('span', {class: 'by'}, ' by ' + hit.author)), h('small', {}, hit.description),
+      h('small', {class: 'faint'}, count(hit.downloads) + ' downloads')),
+    btn('', () => call('page', {kind: 'project', project: hit.slug}).catch(fail), 'quiet round', 'window', {title: 'Open on Modrinth', 'aria-label': `Open ${hit.title} on Modrinth`}),
+    have ? h('span', {class: 'chip PASS'}, 'ADDED') :
+      btn(adding ? 'Adding…' : pack ? 'Install' : 'Add', () => addHit(hit), 'primary', adding ? null : 'down', {disabled: adding, 'aria-label': `Add ${hit.title}`}));
+}
+
+function browseList() {
+  const sort = h('select', {'aria-label': 'Sort by', onchange: e => { browse.sort = e.target.value; browse.offset = 0; e.target.blur(); search(); }});
+  options(sort, [['relevance', 'Best match'], ['downloads', 'Most downloads'], ['follows', 'Most followed'], ['updated', 'Recently updated'], ['newest', 'Newest']]);
+  sort.value = browse.sort;
+  const page = Math.floor(browse.offset / 20) + 1, last = Math.max(1, Math.ceil(browse.total / 20));
+  const turnTo = n => { browse.offset = (n - 1) * 20; search(); document.getElementById('view').scrollTop = 0; };
+  return [
+    h('div', {class: 'find'}, h('div', {class: 'search'}, icon('search'), searchBox), sort),
+    browse.error ? banner('warn', 'warn', 'Nothing to show', browse.error) : null,
+    browse.hits.length ? h('div', {class: 'group' + (browse.loading ? ' stale' : '')}, ...browse.hits.map(hitRow)) :
+      browse.loading ? h('div', {class: 'empty'}, h('span', {class: 'spin'})) :
+        browse.error ? null : h('div', {class: 'empty'}, h('p', {class: 'sub'}, 'Nothing was found. Try other words.')),
+    browse.total > 20 ? h('div', {class: 'actions pager'},
+      btn('Previous', () => turnTo(page - 1), '', 'back', {disabled: page === 1}),
+      h('span', {class: 'sub'}, `Page ${page} of ${count(last)}`),
+      btn('Next', () => turnTo(page + 1), '', 'next', {disabled: page >= last})) : null,
+  ];
+}
+
+// ───────────── what is in an instance ─────────────
+
+const held = {name: '', items: [], updates: {}, kind: 'mod', loading: false, checking: false, stamp: 0};
+
+function loadContent() {
+  const i = S.instances.find(x => x.name === selected);
+  if (held.name !== selected) Object.assign(held, {name: selected, items: [], updates: {}, kind: i && i.loader === 'Vanilla' ? 'resourcepack' : 'mod'});
+  if (!i || i.modrinth) return;
+  const name = selected;
+  held.loading = true;
+  call('content', {instance: name}).then(items => { if (held.name === name) held.items = items; })
+    .catch(fail).finally(() => { if (held.name === name) { held.loading = false; held.stamp++; render(); } });
+}
+const change = (method, args) => call(method, {instance: held.name, ...args}).catch(fail).finally(loadContent);
+
+function checkUpdates() {
+  const name = held.name;
+  held.checking = true; held.stamp++; render();
+  call('updates', {instance: name}).then(u => {
+    if (held.name !== name) return;
+    held.updates = u;
+    if (!Object.keys(u).length) toast('Everything is up to date');
+  }).catch(fail).finally(() => { held.checking = false; held.stamp++; render(); });
+}
+function updateAll() {
+  const name = held.name;
+  held.checking = true; held.stamp++; render();
+  call('update', {instance: name}).then(r => { if (held.name === name) held.updates = {}; toast('Updated ' + plural((r.added || []).length, 'file')); })
+    .catch(fail).finally(() => { held.checking = false; held.stamp++; loadContent(); render(); });
+}
+
+function contentTab(i) {
+  const list = held.items.filter(x => x.kind === held.kind);
+  const locked = i.running || !!busy(i);
+  const updates = Object.keys(held.updates).length;
+  const noMods = i.loader === 'Vanilla' && held.kind === 'mod';
+  const tabs = h('div', {class: 'tabs', role: 'group', 'aria-label': 'Kind of content'}, ...Object.entries(KINDS).map(([k, label]) => {
+    const n = held.items.filter(x => x.kind === k).length;
+    return h('button', {type: 'button', 'aria-pressed': String(held.kind === k), onclick: () => { held.kind = k; held.stamp++; render(); }}, label + (n ? ' ' + n : ''));
+  }));
+  return [
+    h('div', {class: 'actions bar1'}, tabs, h('span', {class: 'sp'}),
+      list.length ? updates ? btn(held.checking ? 'Updating…' : `Update ${updates}`, updateAll, 'primary', 'refresh', {disabled: held.checking || locked}) :
+        btn(held.checking ? 'Checking…' : 'Check for updates', checkUpdates, 'quiet', 'refresh', {disabled: held.checking}) : null,
+      btn('Add ' + KINDS[held.kind].toLowerCase(), () => go('add', i.name, held.kind), 'primary', 'plus', {disabled: noMods || locked})),
+    i.running ? h('p', {class: 'note'}, 'Close the game to change what is in it.') : null,
+    noMods ? h('div', {class: 'empty'}, h('b', {}, 'This instance is plain Minecraft'), h('p', {class: 'sub'}, 'Mods need a loader. Create an instance with Fabric or NeoForge for them.')) :
+      list.length ? group(...list.map(x => {
+        const newer = held.updates[x.key];
+        return h('div', {class: 'row' + (x.enabled ? '' : ' off')}, tile({name: x.title, icon: x.icon}),
+          h('div', {class: 'grow'}, h('b', {}, x.title), h('small', {}, newer ? `${x.number} → ${newer}` : x.number || (x.project ? '' : 'Added by hand'))),
+          btn('', () => change('remove', {key: x.key}), 'quiet round', 'trash', {title: 'Remove', 'aria-label': 'Remove ' + x.title, disabled: locked}),
+          held.kind === 'shader' ? null : h('input', {type: 'checkbox', class: 'switch', checked: x.enabled, disabled: locked, 'aria-label': 'Use ' + x.title,
+            onchange: e => change('enable', {key: x.key, value: e.target.checked})}));
+      })) :
+        h('div', {class: 'empty'}, held.loading ? h('span', {class: 'spin'}) : h('p', {class: 'sub'}, `No ${KINDS[held.kind].toLowerCase()} yet.`)),
+    h('div', {class: 'actions'}, btn(`Open the ${ONE[held.kind]} folder`, () => call('openContent', {instance: i.name, kind: held.kind}).catch(fail), 'quiet', 'folder')),
+  ];
+}
+
+let loaderList = {key: '', list: []};
+function settingsTab(i) {
+  const l = i.last;
+  const toggle = (key, title, text) => row(title, text, h('input', {type: 'checkbox', class: 'switch', checked: i.choices[key], 'aria-label': title,
+    onchange: e => call('set', {instance: i.name, key, value: e.target.checked}).then(refresh).catch(fail)}));
+  const memory = h('select', {'aria-label': 'Memory', onchange: e => { e.target.blur(); call('memory', {instance: i.name, number: +e.target.value}).then(refresh).catch(fail); }});
+  const sizes = [2048, 3072, 4096, 6144, 8192, 10240, 12288, 16384];
+  if (i.memory && !sizes.includes(i.memory)) sizes.unshift(i.memory);
+  options(memory, sizes.map(n => [String(n), `${+(n / 1024).toFixed(1)} GB`]));
+  memory.value = String(i.memory);
+  const own = !i.modrinth, loads = own && i.loader !== 'Vanilla';
+  const loader = h('select', {'aria-label': 'Loader version', disabled: i.running || !!busy(i),
+    onchange: e => { e.target.blur(); call('loader', {instance: i.name, loaderVersion: e.target.value}).then(refresh).catch(fail); }});
+  if (loads) {
+    const key = i.loader + i.minecraft;
+    if (loaderList.key !== key) {
+      loaderList = {key, list: []};
+      call('loaderVersions', {loader: i.loader, minecraft: i.minecraft}).then(v => { if (loaderList.key === key) { loaderList.list = v; redraw(); } }).catch(() => {});
+    }
+    const list = loaderList.list.includes(i.loaderVersion) ? loaderList.list : [i.loaderVersion, ...loaderList.list];
+    options(loader, list.map(v => [v, v]));
+    loader.value = i.loaderVersion;
+  }
+  return [
+    own ? h('h2', {class: 'first'}, 'Game') : null,
+    own ? group(row('Memory', 'How much the game may use. Big modpacks need 6 GB or more', memory),
+      loads ? row(i.loader + ' version', 'Change it when a mod asks for a newer one', loader) : null) : null,
+    h('h2', {class: own ? '' : 'first'}, i.own ? 'Permissions · this instance has its own' : 'Permissions · same as the defaults'),
+    group(
+      toggle('internet', 'Internet', 'Multiplayer, skins and online services'),
+      toggle('lan', 'Local network', 'LAN games and devices at home'),
+      toggle('clipboard', 'Clipboard', 'Copy and paste. Mods can read what you copy'),
+      toggle('mouse', 'Mouse capture', 'Needed to look around'),
+      row('Microphone and screen', 'Windows cannot block these for a game', h('span', {class: 'chip'}, 'OPEN'))),
+    h('p', {class: 'note'}, 'Changes apply at the next launch.'),
+    i.own ? h('div', {class: 'actions'}, btn('Use the defaults', () => call('reset', {instance: i.name}).then(refresh).catch(fail), 'quiet')) : null,
+    h('h2', {}, 'Details'),
+    group(
+      kv('Minecraft', i.minecraft || 'unknown'),
+      kv('Mod loader', i.loader === 'Vanilla' ? 'none' : ((i.loader || 'unknown') + ' ' + (i.loaderVersion || '')).trim()),
+      i.pack ? kv('Modpack', i.pack) : null,
+      kv('Java', i.java || (own ? 'chosen by Minecraft' : 'unknown until the first launch')),
+      own ? null : kv('Mods', i.mods + (i.disabled ? ` (and ${i.disabled} disabled)` : '')),
+      kv('Sandbox', l?.verified ? 'confirmed on ' + l.started : 'not confirmed yet')),
+    h('div', {class: 'actions'},
+      btn('Show sandbox rules', () => {
+        toast('Checking the folders…');
+        call('dryrun', {instance: i.name}).then(text => { rules = {name: i.name, text}; render(); }).catch(fail);
+      }, '', 'file'),
+      own ? btn('Show last log', () => call('log', {instance: i.name}).then(text => { log = {name: i.name, text}; render(); }).catch(fail), '', 'list') : null,
+      h('span', {class: 'sp'}),
+      own ? btn('Delete instance', () => deleteDialog(i), 'danger', 'trash', {disabled: i.running || !!busy(i)}) : null),
+    rules?.name === i.name ? h('h2', {}, 'Rules · nothing was started or changed') : null,
+    rules?.name === i.name ? h('pre', {}, rules.text) : null,
+    log?.name === i.name ? h('h2', {}, 'The end of the last log') : null,
+    log?.name === i.name ? h('div', {class: 'actions'}, btn('Copy log', () => copy(log.text), '', 'copy')) : null,
+    log?.name === i.name ? h('pre', {class: 'log'}, log.text || 'The log is empty.') : null,
+  ];
+}
+
+function wrapperSteps() {
   return group(h('ol', {class: 'steps'},
     h('li', {}, h('div', {}, h('b', {}, 'Copy this line'), commandBox(S.wrapperLine))),
-    h('li', {}, h('div', {}, h('b', {}, 'In Modrinth: Settings → Instance defaults → Wrapper hook'),
-      h('div', {class: 'sub'}, 'Paste it there once. It then covers every instance. An instance with its own custom launch hooks needs the line in its own settings. Keep Modrinth’s own sandbox off.'),
-      h('div', {class: 'actions'}, btn('Open Modrinth', () => call('openModrinth').catch(fail), '', 'window')))),
-    h('li', {}, h('div', {}, h('b', {}, 'Press Play in Modrinth'),
-      h('div', {class: 'sub'}, 'The launch shows up here as “Confirmed inside the sandbox”.')))));
+    h('li', {}, h('div', {}, h('b', {}, 'In Modrinth App: Settings → Instance defaults → Wrapper hook'),
+      h('div', {class: 'sub'}, 'Paste it there once. An instance with its own custom launch hooks needs the line in its own settings. Keep Modrinth’s own sandbox off.')))));
 }
 
 const pages = {
   home() {
-    const now = running();
-    const seen = S.launches.some(l => l.verified);
+    const now = S.instances.filter(i => i.running);
     return [
-      h('div', {class: 'hello'}, h('img', {src: LOGO, alt: ''}),
-        h('h1', {}, now.length ? 'Playing in the sandbox' : seen ? 'Ready to play' : 'One step left'),
-        h('p', {class: 'sub'}, now.length ? now.map(l => l.instance).join(', ') :
-          seen ? 'Press Play in Modrinth. HeroContainer takes over by itself.' : 'Tell Modrinth to start games through HeroContainer.')),
-      seen ? null : setupSteps(),
+      h('div', {class: 'phead'}, h('div', {}, h('h1', {}, 'Library'),
+        h('p', {class: 'sub'}, now.length ? 'Playing in the sandbox: ' + now.map(i => i.name).join(', ') : S.instances.length ? 'Every game starts inside the sandbox.' : 'Minecraft and its mods, inside a sandbox.')),
+      S.instances.length ? btn('New instance', newDialog, 'primary big', 'plus') : null),
+      ...S.adding.map(j => progress(j, j.name)),
+      S.instances.length ? h('div', {class: 'cards'}, ...S.instances.map(i => h('div', {class: 'card'},
+        h('button', {type: 'button', class: 'open', onclick: () => go('instance', i.name), 'aria-label': 'Open ' + i.name},
+          tile(i, true), h('b', {}, i.name), h('small', {}, busy(i) ? i.job.stage + '…' : i.job ? 'Needs attention' : versions(i))),
+        playButton(i)))) :
+        h('div', {class: 'empty big'}, h('img', {src: LOGO, alt: ''}), h('b', {}, 'Nothing here yet'),
+          h('p', {class: 'sub'}, 'Create an instance and add mods to it, or install a ready-made modpack.'),
+          h('div', {class: 'actions'}, btn('New instance', newDialog, 'primary big', 'plus'), btn('Browse modpacks', () => go('packs'), 'big', 'box'))),
       S.launches.length ? h('h2', {}, 'Recent launches') : null,
-      S.launches.length ? group(...S.launches.slice(0, 6).map(launchRow)) : null,
-      seen ? h('h2', {}, 'Modrinth Wrapper hook') : null,
-      seen ? commandBox(S.wrapperLine) : null,
-      seen ? h('p', {class: 'note'}, 'Set once in Modrinth: Settings → Instance defaults → Wrapper hook.') : null,
+      S.launches.length ? group(...S.launches.slice(0, 4).map(launchRow)) : null,
     ];
+  },
+
+  packs() {
+    return [h('h1', {}, 'Modpacks'), h('p', {class: 'sub'}, 'From Modrinth. Each one becomes an instance of its own, with its mods and settings.'),
+      ...S.adding.map(j => progress(j, j.name)), ...browseList()];
+  },
+
+  add() {
+    const i = instance();
+    return [
+      h('div', {class: 'crumb'}, btn(i.name, () => go('instance', i.name), 'quiet', 'back')),
+      h('h1', {}, 'Add ' + KINDS[browse.kind].toLowerCase()),
+      h('p', {class: 'sub'}, `Only what fits ${versions(i)} is shown.` + (browse.kind === 'mod' ? ' Mods it needs are added too.' : '')),
+      ...browseList()];
   },
 
   instance() {
     const i = instance();
     const l = i.last;
-    const toggle = (key, title, text) => row(title, text, h('input', {type: 'checkbox', class: 'switch', checked: i.choices[key], 'aria-label': title,
-      onchange: e => call('set', {instance: i.name, key, value: e.target.checked}).then(refresh).catch(fail)}));
-    const mods = i.mods + (i.disabled ? ` (and ${i.disabled} disabled)` : '');
+    const failed = !i.running && !i.job && l && ((l.problem && l.problem !== 'stopped by you') || (l.exit != null && l.exit !== 0 && !l.problem));
+    if (i.modrinth) tab = 'settings';
     return [
-      h('div', {class: 'dhead'}, tile(i, true), h('div', {}, h('h1', {}, i.name), h('p', {class: 'sub'}, versions(i)))),
-      i.running ? banner('ok', 'shield', 'Running in the sandbox', `${l.length} · Java process ${l.javaPid}`) : null,
-      !i.running && l?.problem && l.problem !== 'stopped by you' ? banner('warn', 'warn', 'The last launch had a problem', l.problem) : null,
-      h('div', {class: 'actions'},
-        i.running ? btn('Stop game', () => call('stop', {identity: l.identity}).then(() => toast('Asked the game to stop')).catch(fail), 'danger big', 'stop')
-          : btn('Play in Modrinth', () => call('openModrinth').then(() => toast('Press Play on “' + i.name + '” in Modrinth')).catch(fail), 'primary big', 'play'),
-        btn('Show rules (dry run)', () => {
-          toast('Checking the folders…');
-          call('dryrun', {instance: i.name}).then(text => { rules = {name: i.name, text}; render(); }).catch(fail);
-        }, 'big', 'file'),
-        h('span', {class: 'sp'}),
-        btn('Open folder', () => call('openInstance', {instance: i.name}).catch(fail), 'quiet', 'folder')),
-      rules && rules.name === i.name ? h('h2', {}, 'Rules · nothing was started or changed') : null,
-      rules && rules.name === i.name ? h('pre', {}, rules.text) : null,
-      h('h2', {}, 'Details'),
-      group(
-        kv('Minecraft', i.minecraft || 'unknown'),
-        kv('Mod loader', ((i.loader || 'unknown') + ' ' + (i.loaderVersion || '')).trim()),
-        kv('Java', i.java || 'unknown until the first launch'),
-        kv('Mods', mods),
-        kv('Sandbox', l?.verified ? 'confirmed on ' + l.started : 'not confirmed yet'),
-        kv('Versions from', i.verified ? 'the last launch' : 'the game’s log (not verified)')),
-      h('h2', {}, i.own ? 'Permissions · this instance has its own' : 'Permissions · same as the defaults'),
-      group(
-        toggle('internet', 'Internet', 'Multiplayer, skins and online services'),
-        toggle('lan', 'Local network', 'LAN games and devices at home'),
-        toggle('clipboard', 'Clipboard', 'Copy and paste. Mods can read what you copy'),
-        toggle('mouse', 'Mouse capture', 'Needed to look around'),
-        row('Microphone and screen', 'Windows cannot block these for a game', h('span', {class: 'chip'}, 'OPEN'))),
-      h('p', {class: 'note'}, 'Changes apply at the next launch.'),
-      i.own ? h('div', {class: 'actions'}, btn('Use the defaults', () => call('reset', {instance: i.name}).then(refresh).catch(fail), 'quiet')) : null,
+      h('div', {class: 'dhead'}, tile(i, true), h('div', {class: 'grow'}, h('h1', {}, i.name), h('p', {class: 'sub'}, versions(i) + (i.modrinth ? ' · from Modrinth App' : ''))),
+        btn('', () => call('openInstance', {instance: i.name}).catch(fail), 'quiet round', 'folder', {title: 'Open folder', 'aria-label': 'Open folder'}), playButton(i, true)),
+      i.job ? progress(i.job, i.name) : null,
+      i.running ? banner('ok', 'shield', l.verified ? 'Running in the sandbox' : 'Starting', `${l.length} · Java process ${l.javaPid}`) : null,
+      failed ? banner('warn', 'warn', l.problem ? 'The last launch had a problem' : 'The game ended with an error', l.problem || `Exit code ${l.exit}. The log usually names the mod that caused it.`,
+        i.modrinth || l.problem ? null : h('div', {class: 'actions'}, btn('Show last log', () => { tab = 'settings'; call('log', {instance: i.name}).then(text => { log = {name: i.name, text}; redraw(); document.querySelector('pre.log')?.scrollIntoView(); }).catch(fail); }, '', 'list'))) : null,
+      i.modrinth ? banner('', 'box', 'This instance belongs to Modrinth App', 'Copy it to play it without Modrinth. The original stays as it is.',
+        h('div', {class: 'actions'}, btn('Copy to HeroContainer', () => { toast('Copying…'); call('import', {instance: i.name}).then(async n => { await refresh(); go('instance', n); }).catch(fail); }, '', 'copy', {disabled: i.running}))) :
+        h('div', {class: 'tabs wide', role: 'group', 'aria-label': 'Page'}, ...[['content', 'Content'], ['settings', 'Settings']].map(([id, label]) =>
+          h('button', {type: 'button', 'aria-pressed': String(tab === id), onclick: () => { tab = id; render(); }}, label))),
+      ...(tab === 'settings' ? settingsTab(i) : contentTab(i)),
     ];
   },
 
@@ -281,8 +647,7 @@ const pages = {
       h('p', {class: 'sub'}, now.length ? 'Games inside the sandbox right now.' : 'No game is running in the sandbox.'),
       now.length ? h('h2', {}, 'Now') : null,
       now.length ? group(...now.map(l => row(l.instance, `${l.verified ? 'Confirmed inside the sandbox' : 'Starting'} · Java process ${l.javaPid} · ${l.length}`,
-        btn('Stop', () => call('stop', {identity: l.identity}).then(() => toast('Asked the game to stop')).catch(fail), 'danger', 'stop'),
-        {lead: h('i', {class: 'dot on'})}))) : null,
+        btn('Stop', () => stopGame(l), 'danger', 'stop'), {lead: h('i', {class: 'dot on'})}))) : null,
       S.launches.length > now.length ? h('h2', {}, 'Earlier') : null,
       S.launches.length > now.length ? group(...S.launches.filter(l => !l.running).map(launchRow)) : null,
       S.leftovers ? h('h2', {}, 'Cleanup') : null,
@@ -310,11 +675,13 @@ const pages = {
   settings() {
     const toggle = (key, title, text) => row(title, text, h('input', {type: 'checkbox', class: 'switch', checked: S.defaults[key], 'aria-label': title,
       onchange: e => call('set', {instance: '', key, value: e.target.checked}).then(refresh).catch(fail)}));
-    const folder = h('input', {type: 'text', value: S.profilesSet, placeholder: S.profiles, spellcheck: false, 'aria-label': 'Instances folder'});
+    const folder = h('input', {type: 'text', value: S.profilesSet, placeholder: S.profiles, spellcheck: false, 'aria-label': 'Modrinth App’s instances folder'});
     const save = () => call('profiles', {text: folder.value}).then(() => { folder.blur(); toast('Saved'); refresh(); }).catch(fail);
     folder.addEventListener('keydown', e => { if (e.key === 'Enter') save(); });
     return [
       h('h1', {}, 'Settings'),
+      h('h2', {}, 'Account'),
+      group(row(S.account || 'Not signed in', S.account ? 'Minecraft account' : 'Minecraft starts as its free demo', btn(S.account ? 'Manage' : 'Sign in', accountDialog, '', 'user'))),
       h('h2', {}, 'Default permissions for every instance'),
       group(
         toggle('internet', 'Internet', 'Multiplayer, skins and online services'),
@@ -322,11 +689,15 @@ const pages = {
         toggle('clipboard', 'Clipboard', 'Copy and paste. Mods can read what you copy'),
         toggle('mouse', 'Mouse capture', 'Needed to look around')),
       h('p', {class: 'note'}, 'Open an instance to give it its own permissions.'),
-      h('h2', {}, 'Modrinth instances folder'),
-      h('div', {class: 'actions'}, h('div', {class: 'grow', style: 'flex:1'}, folder), btn('Save', save)),
-      h('p', {class: 'note'}, 'Leave empty unless you moved Modrinth’s folder.'),
+      h('h2', {}, 'Modrinth App (optional)'),
+      group(row('Show Modrinth App’s instances', 'HeroContainer does not need Modrinth App. Turn this on to copy your old instances or to play them from there', h('input', {type: 'checkbox', class: 'switch', checked: S.showModrinth, 'aria-label': 'Show Modrinth App’s instances',
+        onchange: e => call('showModrinth', {value: e.target.checked}).then(refresh).catch(fail)}))),
+      S.showModrinth ? h('p', {class: 'note'}, 'To put games that Modrinth App starts in the sandbox too:') : null,
+      S.showModrinth ? h('div', {class: 'gap'}, wrapperSteps()) : null,
+      S.showModrinth ? h('p', {class: 'note'}, 'Its instances folder, only if you moved it:') : null,
+      S.showModrinth ? h('div', {class: 'actions wide'}, folder, btn('Save', save)) : null,
       h('h2', {}, 'HeroContainer’s own folder'),
-      group(row('Settings, launch records and private game homes', S.dataDir, btn('Open', () => call('openData').catch(fail), '', 'folder'))),
+      group(row('Settings, downloads and private game homes', S.dataDir, btn('Open', () => call('openData').catch(fail), '', 'folder'))),
       h('p', {class: 'note'}, 'Extra folders and a custom Java can be set in settings.toml there. The README explains how.'),
     ];
   },
@@ -342,12 +713,19 @@ const pages = {
   },
 };
 
-let refreshing = false;
-async function refresh() {
-  if (refreshing) return;
-  refreshing = true;
-  try { S = await call('state'); render(); } catch (e) { fail(e); }
-  refreshing = false;
+let refreshing = null;
+function refresh() {
+  refreshing ??= (async () => {
+    try { S = await call('state'); render(); accountOpen?.(); } catch (e) { fail(e); }
+    refreshing = null;
+  })();
+  return refreshing;
+}
+// Look more often while something is being downloaded or started.
+async function watch() {
+  await refresh();
+  const fast = S && (S.adding.length || S.login.busy || S.instances.some(i => busy(i)));
+  setTimeout(watch, fast ? 500 : 2000);
 }
 
 // ───────────── setup and uninstall ─────────────
@@ -372,28 +750,21 @@ function renderSetup() {
   };
   const rows = done ? [
     h('div', {class: 'hello'}, h('img', {src: LOGO, alt: ''}), h('h1', {}, 'Installed'),
-      h('p', {class: 'sub'}, 'One thing is left that only you can do in Modrinth.')),
+      h('p', {class: 'sub'}, 'Create an instance, add mods and press Play.')),
     T.testing ? banner('warn', 'shield', 'Testing the sandbox…', 'When a small window opens, click inside it.') :
       T.result ? banner(T.result.ok ? 'ok' : 'bad', T.result.ok ? 'shield' : 'warn', T.result.ok ? 'The sandbox works on this PC' : 'The self-test found a problem',
         T.result.summary, ...(T.result.failed || []).map(f => h('div', {class: 'sub'}, f))) : null,
-    group(h('ol', {class: 'steps'},
-      h('li', {}, h('div', {}, h('b', {}, 'Copy this line'), commandBox(T.wrapperLine))),
-      h('li', {}, h('div', {}, h('b', {}, 'In Modrinth: Settings → Instance defaults → Wrapper hook'),
-        h('div', {class: 'sub'}, 'Paste it there, replacing any older HeroContainer line. It covers every instance without its own custom launch hooks.'),
-        h('div', {class: 'actions'}, btn('Copy line and open Modrinth', () => copy(T.wrapperLine).then(() => call('openModrinth')).catch(fail), '', 'window')))),
-      h('li', {}, h('div', {}, h('b', {}, 'Press Play in Modrinth'), h('div', {class: 'sub'}, 'HeroContainer’s window shows the launch as confirmed inside the sandbox.'))))),
     h('div', {class: 'actions', style: 'margin-top:20px'}, h('span', {class: 'sp'}),
       btn('Close', () => call('close'), 'big'), btn('Open HeroContainer', () => call('openApp').then(() => call('close')).catch(fail), 'primary big')),
   ] : [
     h('div', {class: 'hello'}, h('img', {src: LOGO, alt: ''}), h('h1', {}, T.old ? 'Update HeroContainer' : 'Install HeroContainer'),
       h('p', {class: 'sub'}, 'Plays Minecraft and its mods inside a Windows sandbox. Version ' + T.version)),
     T.error ? banner('bad', 'warn', 'Not installed', T.error) : null,
-    T.modrinth ? null : banner('warn', 'warn', 'Modrinth App was not found', 'Install it from modrinth.com/app. You can install HeroContainer first.'),
     group(
       row('Installs to', T.dir, null),
       row('Desktop shortcut', 'A Start menu entry is always added', desktop),
       row('Test the sandbox afterwards', 'Briefly uses the microphone and takes a tiny screen picture to see what a mod could do. Nothing is saved', test)),
-    h('p', {class: 'note'}, 'No administrator rights. It changes nothing in Modrinth and does not read your account.'),
+    h('p', {class: 'note'}, 'No administrator rights. Minecraft itself is downloaded when you create your first instance.'),
     h('div', {class: 'actions', style: 'margin-top:20px'}, busy ? h('span', {class: 'spin'}) : null, h('span', {class: 'sub'}, busy || ''), h('span', {class: 'sp'}),
       btn('Cancel', () => call('close'), 'big', null, {disabled: !!busy}), btn(T.old ? 'Update' : 'Install', install, 'primary big', null, {disabled: !!busy})),
   ];
@@ -409,13 +780,13 @@ function renderUninstall() {
   };
   const rows = T.done ? [
     h('div', {class: 'hello'}, h('img', {src: LOGO, alt: ''}), h('h1', {}, 'Removed'),
-      h('p', {class: 'sub'}, 'Now clear the Wrapper hook in Modrinth, or games will not start.')),
+      h('p', {class: 'sub'}, 'If you put HeroContainer’s line into Modrinth App’s Wrapper hook, clear it there, or its games will not start.')),
     h('div', {class: 'actions'}, h('span', {class: 'sp'}), btn('Finish', () => call('close'), 'primary big')),
   ] : [
     h('div', {class: 'hello'}, h('img', {src: LOGO, alt: ''}), h('h1', {}, 'Uninstall HeroContainer'),
       h('p', {class: 'sub'}, 'Your Minecraft instances and worlds are not touched.')),
     T.error ? banner('bad', 'warn', 'Not removed', T.error) : null,
-    group(row('Also delete settings and private game homes', 'Launch records, settings.toml and the sandbox homes', data)),
+    group(row('Also delete settings and private game homes', 'Also your sign-in and the downloaded Minecraft files, which can be downloaded again', data)),
     h('div', {class: 'actions', style: 'margin-top:20px'}, T.busy ? h('span', {class: 'spin'}) : null, h('span', {class: 'sp'}),
       btn('Cancel', () => call('close'), 'big', null, {disabled: T.busy}), btn('Uninstall', remove, 'danger big', null, {disabled: T.busy})),
   ];
@@ -434,8 +805,7 @@ document.addEventListener('keydown', e => {
 });
 buildWindowButtons();
 if (PAGE === 'app') {
-  refresh();
-  setInterval(refresh, 2000);
+  watch();
 } else if (PAGE === 'setup') {
   call('setup').then(s => { T = {...s, desktop: true, test: true}; renderSetup(); }).catch(fail);
 } else {

@@ -114,6 +114,34 @@ type Instance struct {
 	Guess    Info // from the last log; unverified
 }
 
+// Look counts what is in one instance folder.
+func Look(name, dir string) Instance {
+	in := Instance{Name: name, Dir: dir}
+	if mods, err := os.ReadDir(filepath.Join(in.Dir, "mods")); err == nil {
+		for _, m := range mods {
+			switch file := strings.ToLower(m.Name()); {
+			case m.IsDir():
+			case strings.HasSuffix(file, ".jar"):
+				in.Mods++
+			case strings.HasSuffix(file, ".jar.disabled"):
+				in.Disabled++
+			}
+		}
+	}
+	return in
+}
+
+// guess reads the versions from the last log.
+func (in *Instance) guess() {
+	logFile := filepath.Join(in.Dir, "logs", "latest.log")
+	if info, err := os.Lstat(logFile); err == nil && info.Mode().IsRegular() {
+		if f, err := os.Open(logFile); err == nil {
+			in.Guess = infoFromLog(f)
+			f.Close()
+		}
+	}
+}
+
 // List returns the instances in a profiles folder, sorted by name.
 func List(profiles string) ([]Instance, error) {
 	entries, err := os.ReadDir(profiles)
@@ -125,25 +153,8 @@ func List(profiles string) ([]Instance, error) {
 		if !e.IsDir() {
 			continue // links and junctions are not instances
 		}
-		in := Instance{Name: e.Name(), Dir: filepath.Join(profiles, e.Name())}
-		if mods, err := os.ReadDir(filepath.Join(in.Dir, "mods")); err == nil {
-			for _, m := range mods {
-				switch name := strings.ToLower(m.Name()); {
-				case m.IsDir():
-				case strings.HasSuffix(name, ".jar"):
-					in.Mods++
-				case strings.HasSuffix(name, ".jar.disabled"):
-					in.Disabled++
-				}
-			}
-		}
-		logFile := filepath.Join(in.Dir, "logs", "latest.log")
-		if info, err := os.Lstat(logFile); err == nil && info.Mode().IsRegular() {
-			if f, err := os.Open(logFile); err == nil {
-				in.Guess = infoFromLog(f)
-				f.Close()
-			}
-		}
+		in := Look(e.Name(), filepath.Join(profiles, e.Name()))
+		in.guess()
 		out = append(out, in)
 	}
 	slices.SortFunc(out, func(a, b Instance) int {
