@@ -15,29 +15,23 @@ and the window's pages in a browser with made-up data.
 
 ## Install
 
-Run **`HeroContainer-Setup.exe`** and press Install. It:
+Paste this one line into **PowerShell** on Windows:
 
-- copies HeroContainer to `%LOCALAPPDATA%\Programs\HeroContainer`;
-- adds a Start menu entry, a desktop shortcut and an entry under Windows' "Installed apps";
-- runs the self-test, so you see that the sandbox works on your PC.
+```powershell
+& { $ErrorActionPreference='Stop'; if (!(Get-Command git -EA 0)) { winget install -e --id Git.Git }; if (!(Get-Command go -EA 0)) { winget install -e --id GoLang.Go }; $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); $h = "$env:TEMP\HeroContainer-$(Get-Random)"; git clone --depth 1 https://github.com/TechnoRed2026/HeroContainer.git $h; if ($LASTEXITCODE) { throw 'Download failed' }; powershell -NoProfile -ExecutionPolicy Bypass -File "$h\scripts\build.ps1"; if ($LASTEXITCODE) { throw 'Build failed' }; if ((Start-Process "$h\dist\HeroContainer-Setup.exe" /S -Wait -PassThru).ExitCode) { throw 'Install failed' }; Remove-Item $h -Recurse -Force; Start-Process "$env:LOCALAPPDATA\Programs\HeroContainer\HeroContainerApp.exe" }
+```
 
-No admin rights are needed. Windows 10 or 11, NTFS drives. The installer is not signed, so
-Windows SmartScreen may say "Windows protected your PC": choose *More info* > *Run anyway*
-only if you built it yourself or got it from this repository. `HeroContainer-Setup.exe /S`
-installs without a window.
+It installs Git and Go with `winget` if they are missing (Windows may ask you to approve),
+downloads the source, builds it, installs HeroContainer for your user and opens it. Run the
+same line again to update. While this repository is private, Git asks you to sign in to GitHub
+the first time.
+
+HeroContainer goes to `%LOCALAPPDATA%\Programs\HeroContainer`, with a Start menu entry and an
+entry under Windows' "Installed apps". HeroContainer itself needs no admin rights. Windows 10
+or 11, NTFS drives. Open the **Self-test** page once to check that the sandbox works on your PC.
 
 The window uses the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally have.
-Without it, setup asks with plain dialogs and games are still protected.
-
-### Or install from the source with one command (Git Bash)
-
-You need [Git for Windows](https://git-scm.com/download/win), which includes Git Bash:
-
-    git clone https://github.com/TechnoRed2026/HeroContainer.git && bash HeroContainer/install.sh
-
-It offers to install Go with `winget` if you do not have it, builds the installer from the
-source and runs it. To update later: `bash HeroContainer/install.sh --update`. Other options:
-`--silent` (no window), `--build-only`, `--yes`, `--help`.
+Without it, games are still protected.
 
 ## One step in Modrinth
 
