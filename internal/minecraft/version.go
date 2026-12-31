@@ -29,6 +29,7 @@ type Version struct {
 	Downloads map[string]Artifact `json:"downloads"`
 	Java      struct {
 		Component string `json:"component"`
+		Major     int    `json:"majorVersion"`
 	} `json:"javaVersion"`
 	Libraries []Library `json:"libraries"`
 	Logging   struct {

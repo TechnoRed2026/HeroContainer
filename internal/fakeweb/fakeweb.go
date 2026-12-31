@@ -106,7 +106,7 @@ func (w *Web) Minecraft() {
 	logs["id"] = "client.xml"
 	version := JSON(M{
 		"id": "1.21.4", "type": "release", "mainClass": "net.minecraft.client.main.Main", "assetIndex": index,
-		"javaVersion": M{"component": "java-runtime-delta"},
+		"javaVersion": M{"component": "java-runtime-delta", "majorVersion": 21},
 		"downloads":   M{"client": w.File("https://piston-data.mojang.com/client.jar", "", Zip("Main.class", "x"))},
 		"logging":     M{"client": M{"argument": "-Dlog4j.configurationFile=${path}", "file": logs}},
 		"libraries": []M{

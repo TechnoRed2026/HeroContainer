@@ -169,3 +169,43 @@ func TestVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestTakesFilesFromOtherLaunchers(t *testing.T) {
+	in, w := newInstaller(t)
+	other := t.TempDir()
+	put := func(name, text string) {
+		t.Helper()
+		if err := writeFile(filepath.Join(other, filepath.FromSlash(name)), []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := func(address string) string { return string(w.Pages[address]) }
+	sound := fakeweb.SHA1([]byte("a sound"))
+	put("assets/objects/"+sound[:2]+"/"+sound, "a sound")
+	put("versions/1.21.4-0.16.10/1.21.4-0.16.10.jar", page("https://piston-data.mojang.com/client.jar"))
+	put("libraries/a/dll/1/dll-1-natives-windows.jar", strings.Repeat("x", len(page("https://libraries.minecraft.net/dll.jar")))) // changed by someone
+	for name, text := range map[string]string{"release": "IMPLEMENTOR=\"x\"\nJAVA_VERSION=\"21.0.9\"\n", "bin/java.exe": "j", "bin/javaw.exe": "jw", "lib/modules": "m"} {
+		put("java_versions/zulu21/"+name, text)
+		put("java_versions/zulu17/"+name, strings.Replace(text, "21.0.9", "17.0.1", 1))
+	}
+	in.Others = []string{filepath.Join(other, "missing"), other}
+	stages := map[string]bool{}
+	g, err := in.Install(context.Background(), Target{"1.21.4", Vanilla, ""}, func(s string, _, _ int64) { stages[s] = true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range w.Asked {
+		if strings.Contains(a, "resources.download") || strings.HasSuffix(a, "client.jar") || strings.Contains(a, "java") {
+			t.Error("downloaded again:", a)
+		}
+	}
+	if w.Count("https://libraries.minecraft.net/dll.jar") != 1 {
+		t.Error("a changed file was taken over")
+	}
+	if b, _ := os.ReadFile(filepath.Join(g.JavaHome(), "release")); !strings.Contains(string(b), "21.0.9") || !stages["Copying Java"] {
+		t.Errorf("wrong Java: %s %v", b, stages)
+	}
+	if g.Missing() != "" {
+		t.Error(g.Missing())
+	}
+}

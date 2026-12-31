@@ -203,6 +203,9 @@ type File struct {
 	SHA512 string
 	SHA256 string
 	Size   int64 // 0 when unknown
+	// Local are files on this PC that may be the same. One is used only when its
+	// checksum is right; otherwise the file is downloaded.
+	Local []string
 }
 
 // Have reports whether the file is already there. Files only get their final
@@ -274,7 +277,7 @@ func (c *Client) one(ctx context.Context, f File, add func(int64)) error {
 	if err := os.MkdirAll(filepath.Dir(f.Path), 0o700); err != nil {
 		return err
 	}
-	return c.do(ctx, http.MethodGet, f.URL, nil, nil, func(r io.Reader) error {
+	save := func(r io.Reader) error {
 		tmp, err := os.CreateTemp(filepath.Dir(f.Path), ".part-*")
 		if err != nil {
 			return err
@@ -301,7 +304,17 @@ func (c *Client) one(ctx context.Context, f File, add func(int64)) error {
 			add(1)
 		}
 		return nil
-	})
+	}
+	for _, name := range f.Local {
+		if in, err := os.Open(name); err == nil {
+			err = save(in)
+			in.Close()
+			if err == nil {
+				return nil
+			}
+		}
+	}
+	return c.do(ctx, http.MethodGet, f.URL, nil, nil, save)
 }
 
 type counter struct {

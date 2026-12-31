@@ -56,6 +56,8 @@ type Installer struct {
 	Run func(ctx context.Context, r JavaRun) error
 	// Downloads are folders where the user may have put a Forge installer.
 	Downloads []string
+	// Others are the shared folders of other launchers on this PC.
+	Others []string
 }
 
 // Game is an installed version, ready to be turned into a command.
@@ -119,11 +121,7 @@ func (in *Installer) Install(ctx context.Context, t Target, report Report) (*Gam
 	if err != nil {
 		return nil, err
 	}
-	counted := func(stage string) download.Progress {
-		return func(done, total int64) { report(stage, done, total) }
-	}
-
-	javaHome, err := in.java(ctx, base.Java.Component, counted("Downloading Java"))
+	javaHome, err := in.java(ctx, base.Java.Component, base.Java.Major, report)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +130,7 @@ func (in *Installer) Install(ctx context.Context, t Target, report Report) (*Gam
 		return nil, fmt.Errorf("Minecraft %s has no client to download", t.Minecraft)
 	}
 	jar := download.File{URL: client.URL, Path: in.jar(t.Minecraft), SHA1: client.SHA1, Size: client.Size}
-	if err := in.Web.All(ctx, []download.File{jar}, counted("Downloading Minecraft")); err != nil {
+	if err := in.fetch(ctx, []download.File{jar}, "Minecraft", report); err != nil {
 		return nil, err
 	}
 
@@ -154,7 +152,7 @@ func (in *Installer) Install(ctx context.Context, t Target, report Report) (*Gam
 	if err != nil {
 		return nil, err
 	}
-	if err := in.Web.All(ctx, files, counted("Downloading libraries")); err != nil {
+	if err := in.fetch(ctx, files, "libraries", report); err != nil {
 		return nil, err
 	}
 	if err := in.natives(g); err != nil {
@@ -165,14 +163,14 @@ func (in *Installer) Install(ctx context.Context, t Target, report Report) (*Gam
 			return nil, err
 		}
 		file := download.File{URL: f.URL, Path: in.at("log_configs", f.ID), SHA1: f.SHA1, Size: f.Size}
-		if err := in.Web.All(ctx, []download.File{file}, nil); err != nil {
+		if err := in.fetch(ctx, []download.File{file}, "log settings", report); err != nil {
 			return nil, err
 		}
 	}
 	if err := os.MkdirAll(in.at("log_configs"), 0o700); err != nil {
 		return nil, err
 	}
-	return g, in.assets(ctx, g, counted("Downloading sounds and textures"))
+	return g, in.assets(ctx, g, report)
 }
 
 func plainName(name string) error {
@@ -438,13 +436,13 @@ func isHash(s string) bool {
 	return len(s) == 40 && strings.Trim(s, "0123456789abcdef") == ""
 }
 
-func (in *Installer) assets(ctx context.Context, g *Game, report download.Progress) error {
+func (in *Installer) assets(ctx context.Context, g *Game, report Report) error {
 	ref := g.version.AssetIndex
 	if err := checkVersion(ref.ID); err != nil {
 		return err
 	}
 	file := in.at("assets", "indexes", ref.ID+".json")
-	if err := in.Web.All(ctx, []download.File{{URL: ref.URL, Path: file, SHA1: ref.SHA1, Size: ref.Size}}, nil); err != nil {
+	if err := in.fetch(ctx, []download.File{{URL: ref.URL, Path: file, SHA1: ref.SHA1, Size: ref.Size}}, "the list of sounds", report); err != nil {
 		return err
 	}
 	data, err := os.ReadFile(file)
@@ -463,7 +461,7 @@ func (in *Installer) assets(ctx context.Context, g *Game, report download.Progre
 		files = append(files, download.File{URL: "https://resources.download.minecraft.net/" + o.Hash[:2] + "/" + o.Hash,
 			Path: in.at("assets", "objects", o.Hash[:2], o.Hash), SHA1: o.Hash, Size: o.Size})
 	}
-	if err := in.Web.All(ctx, files, report); err != nil {
+	if err := in.fetch(ctx, files, "sounds and languages", report); err != nil {
 		return err
 	}
 	if !index.Virtual && !index.Resources {
@@ -509,7 +507,7 @@ func javaComponent(name string) string {
 }
 
 // java downloads the runtime Mojang made for a version.
-func (in *Installer) java(ctx context.Context, component string, report download.Progress) (string, error) {
+func (in *Installer) java(ctx context.Context, component string, major int, report Report) (string, error) {
 	component = javaComponent(component)
 	if err := checkVersion(component); err != nil {
 		return "", err
@@ -518,6 +516,12 @@ func (in *Installer) java(ctx context.Context, component string, report download
 	mark := filepath.Join(home, ".complete")
 	if _, err := os.Stat(mark); err == nil {
 		return home, nil
+	}
+	if in.copyJava(ctx, major, home, func(done, total int64) { report("Copying Java", done, total) }) {
+		return home, writeFile(mark, []byte("copied\n"))
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	type runtimes map[string][]struct {
 		Manifest Artifact `json:"manifest"`
@@ -567,7 +571,7 @@ func (in *Installer) java(ctx context.Context, component string, report download
 				SHA1: f.Downloads.Raw.SHA1, Size: f.Downloads.Raw.Size})
 		}
 	}
-	if err := in.Web.All(ctx, files, report); err != nil {
+	if err := in.fetch(ctx, files, "Java", report); err != nil {
 		return "", err
 	}
 	if _, err := os.Stat(filepath.Join(home, "bin", "javaw.exe")); err != nil {

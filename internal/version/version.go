@@ -2,4 +2,4 @@
 package version
 
 // Number is HeroContainer's version.
-const Number = "0.9.0"
+const Number = "0.9.1"

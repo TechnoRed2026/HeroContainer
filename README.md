@@ -1,6 +1,6 @@
 <img src="assets/icon.png" width="96" alt="">
 
-# HeroContainer 0.9.0
+# HeroContainer 0.9.1
 
 A Minecraft Java launcher that runs the game and its mods inside a Windows AppContainer
 sandbox. It downloads Minecraft, Java and the mod loader itself, and finds mods, modpacks,
@@ -63,6 +63,10 @@ Without it, games are still protected.
 | Fabric, Quilt | downloaded |
 | NeoForge | downloaded; its setup programs run in the sandbox. For Minecraft 1.20.1, use Forge |
 | Forge | **you download the installer** from its site and leave it in Downloads; you do not open it. Forge asks launchers not to automate this. Versions with the old kind of installer (most before 1.12.2) are not supported |
+
+The first start of a Minecraft version needs about 700 MB: Java, the game, its libraries and
+some 480 MB of sounds and languages, which are not in the game's jar. What Modrinth App or
+Minecraft's own launcher already has is copied from there instead. Instances share all of it.
 
 Every download is checked against the checksum its publisher gives. An instance that was
 downloaded once also starts without internet.

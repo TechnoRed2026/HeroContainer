@@ -143,7 +143,20 @@ func (l *Launcher) Prepare(ctx context.Context, name string) (*minecraft.Game, e
 	if err != nil {
 		return nil, err
 	}
+	l.Games.Others = l.otherLaunchers()
 	return l.Games.Install(ctx, p.Target(), l.report)
+}
+
+// otherLaunchers are the folders where Modrinth App and Minecraft's own launcher
+// keep the files that every launcher needs.
+func (l *Launcher) otherLaunchers() (out []string) {
+	if profiles, err := l.Profiles(); err == nil {
+		out = append(out, filepath.Join(filepath.Dir(profiles), "meta"))
+	}
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		out = append(out, filepath.Join(appData, "ModrinthApp", "meta"), filepath.Join(appData, ".minecraft"))
+	}
+	return out
 }
 
 // Play starts one of HeroContainer's own instances in the sandbox and waits for it.

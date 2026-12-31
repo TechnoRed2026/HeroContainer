@@ -245,6 +245,7 @@ function alerts() {
   return out;
 }
 
+const mb = n => Math.round(n / 1e6);
 function progress(j, key) {
   if (j.error) return banner('bad', 'warn', 'That did not work', j.error, h('div', {class: 'actions'},
     j.forge ? btn('Open Forge’s page', () => call('page', {kind: 'forge', minecraft: j.forge}).catch(fail), 'primary', 'window') : null,
@@ -252,7 +253,7 @@ function progress(j, key) {
   const known = j.total > 0;
   const part = known ? Math.min(100, Math.floor(100 * j.done / j.total)) : 0;
   return h('div', {class: 'banner work'}, h('div', {class: 'grow'},
-    h('div', {class: 'line'}, h('b', {}, j.title + ' · ' + j.stage), h('span', {}, known ? part + ' %' : '')),
+    h('div', {class: 'line'}, h('b', {}, j.title + ' · ' + j.stage), h('span', {}, !known ? '' : j.total > 2e7 ? `${mb(j.done)} of ${mb(j.total)} MB` : part + ' %')),
     h('div', {class: 'bar' + (known ? '' : ' unknown'), role: 'progressbar', 'aria-label': j.stage, 'aria-valuenow': String(part)}, h('i', {style: 'width:' + part + '%'}))),
   btn('Cancel', () => call('cancel', {instance: key}).then(refresh).catch(fail)));
 }

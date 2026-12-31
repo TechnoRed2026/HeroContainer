@@ -158,7 +158,7 @@ func (in *Installer) installerLoader(ctx context.Context, t Target, javaHome str
 	if err != nil {
 		return err
 	}
-	if err := in.Web.All(ctx, files, func(d, total int64) { report("Downloading "+t.Loader, d, total) }); err != nil {
+	if err := in.fetch(ctx, files, t.Loader, report); err != nil {
 		return err
 	}
 
