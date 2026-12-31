@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 
-	"herocontainer/internal/launcher"
 	"herocontainer/internal/selftest"
 	"herocontainer/internal/window"
 )
@@ -24,7 +23,6 @@ type Info struct {
 	Dir     string `json:"dir"`
 	Old     string `json:"old"` // the version that is installed, or ""
 	Desktop bool   `json:"desktop"`
-	Updates bool   `json:"updates"`
 }
 
 type testSummary struct {
@@ -48,23 +46,6 @@ func (s *Setup) Install(desktop, command bool) error {
 func (s *Setup) Silent() error {
 	first := !s.Paths.Installed()
 	return s.Install(first, first)
-}
-
-// setUpdates remembers whether new versions may install themselves.
-func setUpdates(on bool) error {
-	l, err := launcher.New()
-	if err != nil {
-		return err
-	}
-	c, err := l.Store.Settings()
-	if err != nil {
-		return err
-	}
-	if c.AutoUpdate() == on {
-		return nil
-	}
-	c.Updates = &on
-	return l.Store.SaveSettings(c)
 }
 
 // old is the installed version. A copy without an entry in Windows counts too.
@@ -93,23 +74,15 @@ func (s *Setup) Call(method, args string) (any, error) {
 	host := window.Host{Dir: s.Paths.Dir}
 	switch method {
 	case "setup":
-		i := Info{Version: s.Version, Dir: s.Paths.Dir, Old: s.old(), Desktop: true, Updates: true}
+		i := Info{Version: s.Version, Dir: s.Paths.Dir, Old: s.old(), Desktop: true}
 		if i.Old != "" { // keep what was chosen before
 			_, link := s.Paths.shortcuts()
 			_, err := os.Stat(link)
 			i.Desktop = err == nil
 		}
-		if l, err := launcher.New(); err == nil {
-			if c, err := l.Store.Settings(); err == nil {
-				i.Updates = c.AutoUpdate()
-			}
-		}
 		return i, nil
 	case "install":
-		if err := s.Install(r.Desktop, r.Command); err != nil {
-			return nil, err
-		}
-		return nil, setUpdates(r.Updates)
+		return nil, s.Install(r.Desktop, r.Command)
 	case "selftest":
 		report, err := host.SelfTest(context.Background())
 		if err != nil {

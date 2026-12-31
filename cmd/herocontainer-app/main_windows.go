@@ -6,16 +6,13 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"herocontainer/internal/gui"
 	"herocontainer/internal/install"
 	"herocontainer/internal/launcher"
-	"herocontainer/internal/update"
 	"herocontainer/internal/version"
 	"herocontainer/internal/window"
 )
@@ -43,16 +40,6 @@ func run(args []string) error {
 	app := &gui.App{
 		Version: version.Number, Launcher: l, Wrapper: launcher.Wrapper,
 		Host: window.Host{Dir: filepath.Dir(exe)},
-	}
-	// A copy that was not installed (a test build) stays as it is.
-	if paths, err := install.ThisPC(); err == nil && strings.EqualFold(filepath.Dir(exe), paths.Dir) {
-		app.Updates = update.New(filepath.Join(l.Store.Dir, "update"), version.Number, l.Games.Web)
-		if app.ApplyUpdate(true) == nil {
-			return nil // the installer opens the new version
-		}
-		ctx, stop := context.WithCancel(context.Background())
-		defer stop()
-		go app.WatchUpdates(ctx)
 	}
 	html, err := gui.Page("app")
 	if err != nil {

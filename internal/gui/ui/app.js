@@ -195,7 +195,7 @@ function buildShell() {
       h('nav', {id: 'nav'}),
       h('div', {class: 'sidehead'}, 'Instances', add),
       h('div', {id: 'list'}),
-      h('div', {id: 'fresh'}), h('div', {id: 'who'})),
+      h('div', {id: 'who'})),
     h('main', {}, h('div', {class: 'strip'}), h('div', {id: 'view'})));
 }
 
@@ -209,9 +209,6 @@ function drawSide() {
     h('button', {type: 'button', class: 'item', 'aria-current': String((view === 'instance' || view === 'add') && selected === i.name), onclick: () => go('instance', i.name)},
       tile(i), h('div', {class: 'who'}, h('b', {}, i.name), h('small', {}, busy(i) ? i.job.stage + '…' : versions(i) + (i.modrinth ? ' · Modrinth App' : ''))))) :
     [h('div', {class: 'none'}, S.instances.length ? 'No match' : 'No instances yet')]));
-  document.getElementById('fresh').replaceChildren(...(S.update?.ready ? [
-    h('button', {type: 'button', class: 'item update', onclick: applyUpdate}, icon('refresh'),
-      h('div', {class: 'who'}, h('b', {}, 'Restart to update'), h('small', {}, 'Version ' + S.update.latest + ' is ready')))] : []));
   document.getElementById('who').replaceChildren(
     h('button', {type: 'button', class: 'item account', onclick: accountDialog},
       h('span', {class: 'tile face'}, S.account ? [...S.account][0].toUpperCase() : icon('user')),
@@ -256,23 +253,6 @@ function progress(j, key) {
     h('div', {class: 'line'}, h('b', {}, j.title + ' · ' + j.stage), h('span', {}, !known ? '' : j.total > 2e7 ? `${mb(j.done)} of ${mb(j.total)} MB` : part + ' %')),
     h('div', {class: 'bar' + (known ? '' : ' unknown'), role: 'progressbar', 'aria-label': j.stage, 'aria-valuenow': String(part)}, h('i', {style: 'width:' + part + '%'}))),
   btn('Cancel', () => call('cancel', {instance: key}).then(refresh).catch(fail)));
-}
-
-const applyUpdate = () => call('applyUpdate').then(() => { toast('Updating…'); call('close'); }).catch(fail);
-let looking = false;
-function checkUpdate() {
-  looking = true; redraw();
-  call('checkUpdate').then(u => toast(u.ready ? `Version ${u.latest} is ready` : 'You have the newest version')).catch(fail)
-    .finally(async () => { looking = false; await refresh(); redraw(); });
-}
-function updateRows() {
-  const u = S.update, busy = looking || u.busy;
-  const text = busy ? 'Looking for a new version…' : u.ready ? `Version ${u.latest} is ready to install` :
-    u.error ? u.error : u.checked ? 'Newest version · checked ' + u.checked : 'Not checked yet';
-  return group(
-    row('HeroContainer ' + S.version, text, u.ready ? btn('Restart to update', applyUpdate, 'primary', 'refresh') : btn('Check now', checkUpdate, '', null, {disabled: busy})),
-    row('Update automatically', 'Downloads new versions in the background and installs them the next time HeroContainer opens', h('input', {type: 'checkbox', class: 'switch', checked: S.autoUpdate, 'aria-label': 'Update automatically',
-      onchange: e => call('autoUpdate', {value: e.target.checked}).then(refresh).catch(fail)})));
 }
 
 const play = i => call('play', {instance: i.name}).then(refresh).catch(fail);
@@ -782,8 +762,6 @@ const pages = {
         group(row(S.account || 'Not signed in', accountText(), btn(S.account ? 'Manage' : 'Sign in', accountDialog))),
         h('h2', {}, 'Instances'),
         group(row('Import from Modrinth App', 'Copies your instances with their worlds, mods and settings', btn('Import…', () => importDialog()))),
-        S.update ? h('h2', {}, 'Updates') : null,
-        S.update ? updateRows() : null,
       ],
       permissions: () => [
         h('p', {class: 'sub lead'}, 'For every instance that has no permissions of its own.'),
@@ -855,7 +833,7 @@ function renderSetup() {
   const head = (title, ...text) => h('div', {class: 'hello'}, h('img', {src: LOGO, alt: ''}), h('h1', {}, title), h('p', {class: 'sub'}, ...text));
   const install = () => {
     T.busy = true; T.error = ''; renderSetup();
-    call('install', {desktop: T.desktop, command: T.command, updates: T.updates})
+    call('install', {desktop: T.desktop, command: T.command})
       .then(() => { T.installed = true; }).catch(e => { T.error = e.message; })
       .finally(() => { T.busy = false; renderSetup(); });
   };
@@ -878,8 +856,7 @@ function renderSetup() {
     T.error ? banner('bad', 'warn', 'Not installed', T.error) : null,
     group(
       pick('desktop', 'Desktop shortcut', 'The Start menu gets one either way'),
-      pick('command', 'Terminal command', 'Type herocontainer in any new terminal'),
-      pick('updates', 'Update automatically', 'New versions install themselves when HeroContainer opens')),
+      pick('command', 'Terminal command', 'Type herocontainer in any new terminal')),
     h('p', {class: 'note'}, 'For your Windows user only, without administrator rights. Your instances and worlds stay as they are.'),
     h('p', {class: 'note path'}, T.dir),
     h('div', {class: 'actions foot'}, T.busy ? h('span', {class: 'spin'}) : null, h('span', {class: 'sub'}, T.busy ? 'Installing…' : ''), h('span', {class: 'sp'}),

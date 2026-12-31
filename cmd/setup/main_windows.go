@@ -24,7 +24,7 @@ var errCancelled = errors.New("cancelled")
 func main() {
 	err := run(os.Args[1:])
 	if errors.Is(err, errCancelled) {
-		os.Exit(2) // get.ps1 tells this from an install
+		os.Exit(2) // told apart from a failed install
 	}
 	if err != nil {
 		window.Message("HeroContainer Setup", err.Error(), false)

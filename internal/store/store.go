@@ -33,14 +33,11 @@ type Options struct {
 type Settings struct {
 	ClientID string             `toml:"client_id,omitempty"`    // for the Microsoft sign-in
 	Modrinth *bool              `toml:"modrinth_app,omitempty"` // also list Modrinth App's instances
-	Updates  *bool              `toml:"auto_update,omitempty"`  // unset means yes
+	Updates  *bool              `toml:"auto_update,omitempty"`  // unused; kept so older settings files still load
 	Profiles string             `toml:"profiles,omitempty"`     // Modrinth's instances, if moved
 	Defaults Options            `toml:"defaults,omitempty"`
 	Instance map[string]Options `toml:"instance,omitempty"`
 }
-
-// AutoUpdate reports whether new versions are installed by themselves.
-func (s Settings) AutoUpdate() bool { return s.Updates == nil || *s.Updates }
 
 // ShowModrinth reports whether Modrinth App's instances are listed too.
 func (s Settings) ShowModrinth() bool {
