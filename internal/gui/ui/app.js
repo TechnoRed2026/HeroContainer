@@ -193,7 +193,7 @@ function buildShell() {
       h('nav', {id: 'nav'}),
       h('p', {class: 'sidehead'}, 'Instances'),
       h('div', {id: 'list'}),
-      h('div', {id: 'who'})),
+      h('div', {id: 'fresh'}), h('div', {id: 'who'})),
     h('main', {}, h('div', {class: 'strip'}), h('div', {id: 'view'})));
 }
 
@@ -208,6 +208,9 @@ function drawSide() {
     h('button', {type: 'button', class: 'item', 'aria-current': String((view === 'instance' || view === 'add') && selected === i.name), onclick: () => go('instance', i.name)},
       tile(i), h('div', {class: 'who'}, h('b', {}, i.name), h('small', {}, busy(i) ? i.job.stage + '…' : versions(i) + (i.modrinth ? ' · Modrinth App' : ''))))) :
     [h('div', {class: 'none'}, S.instances.length ? 'No match' : 'No instances yet')]));
+  document.getElementById('fresh').replaceChildren(...(S.update?.ready ? [
+    h('button', {type: 'button', class: 'item update', onclick: applyUpdate}, icon('refresh'),
+      h('div', {class: 'who'}, h('b', {}, 'Restart to update'), h('small', {}, 'Version ' + S.update.latest + ' is ready')))] : []));
   document.getElementById('who').replaceChildren(
     h('button', {type: 'button', class: 'item account', onclick: accountDialog},
       h('span', {class: 'tile face'}, S.account ? [...S.account][0].toUpperCase() : icon('user')),
@@ -251,6 +254,23 @@ function progress(j, key) {
     h('div', {class: 'line'}, h('b', {}, j.title + ' · ' + j.stage), h('span', {}, known ? part + ' %' : '')),
     h('div', {class: 'bar' + (known ? '' : ' unknown'), role: 'progressbar', 'aria-label': j.stage, 'aria-valuenow': String(part)}, h('i', {style: 'width:' + part + '%'}))),
   btn('Cancel', () => call('cancel', {instance: key}).then(refresh).catch(fail)));
+}
+
+const applyUpdate = () => call('applyUpdate').then(() => { toast('Updating…'); call('close'); }).catch(fail);
+let looking = false;
+function checkUpdate() {
+  looking = true; redraw();
+  call('checkUpdate').then(u => toast(u.ready ? `Version ${u.latest} is ready` : 'You have the newest version')).catch(fail)
+    .finally(async () => { looking = false; await refresh(); redraw(); });
+}
+function updateRows() {
+  const u = S.update, busy = looking || u.busy;
+  const text = busy ? 'Looking for a new version…' : u.ready ? `Version ${u.latest} is ready to install` :
+    u.error ? u.error : u.checked ? 'Newest version · checked ' + u.checked : 'Not checked yet';
+  return group(
+    row('HeroContainer ' + S.version, text, u.ready ? btn('Restart to update', applyUpdate, 'primary', 'refresh') : btn('Check now', checkUpdate, '', 'refresh', {disabled: busy})),
+    row('Update automatically', 'Downloads new versions in the background and installs them the next time HeroContainer opens', h('input', {type: 'checkbox', class: 'switch', checked: S.autoUpdate, 'aria-label': 'Update automatically',
+      onchange: e => call('autoUpdate', {value: e.target.checked}).then(refresh).catch(fail)})));
 }
 
 const play = i => call('play', {instance: i.name}).then(refresh).catch(fail);
@@ -682,6 +702,8 @@ const pages = {
       h('h1', {}, 'Settings'),
       h('h2', {}, 'Account'),
       group(row(S.account || 'Not signed in', S.account ? 'Minecraft account' : 'Minecraft starts as its free demo', btn(S.account ? 'Manage' : 'Sign in', accountDialog, '', 'user'))),
+      S.update ? h('h2', {}, 'Updates') : null,
+      S.update ? updateRows() : null,
       h('h2', {}, 'Default permissions for every instance'),
       group(
         toggle('internet', 'Internet', 'Multiplayer, skins and online services'),
@@ -733,40 +755,42 @@ async function watch() {
 let T = null; // setup state
 
 function renderSetup() {
-  const done = T.installed, busy = T.busy;
-  const desktop = h('input', {type: 'checkbox', class: 'switch', checked: T.desktop, 'aria-label': 'Desktop shortcut', onchange: e => { T.desktop = e.target.checked; }});
-  const test = h('input', {type: 'checkbox', class: 'switch', checked: T.test, 'aria-label': 'Run the self-test', onchange: e => { T.test = e.target.checked; }});
+  const same = T.old === T.version;
+  const pick = (key, title, text) => row(title, text, h('input', {type: 'checkbox', class: 'switch', checked: T[key], disabled: !!T.busy, 'aria-label': title,
+    onchange: e => { T[key] = e.target.checked; }}));
+  const head = (title, ...text) => h('div', {class: 'hello'}, h('img', {src: LOGO, alt: ''}), h('h1', {}, title), h('p', {class: 'sub'}, ...text));
   const install = () => {
-    T.busy = 'Installing…'; renderSetup();
-    call('install', {value: T.desktop}).then(() => {
-      T.busy = ''; T.installed = true; renderSetup();
-      if (T.test) runTest();
-    }).catch(e => { T.busy = ''; T.error = e.message; renderSetup(); });
+    T.busy = true; T.error = ''; renderSetup();
+    call('install', {desktop: T.desktop, command: T.command, updates: T.updates})
+      .then(() => { T.installed = true; }).catch(e => { T.error = e.message; })
+      .finally(() => { T.busy = false; renderSetup(); });
   };
   const runTest = () => {
-    T.testing = true; renderSetup();
-    call('selftest').then(r => { T.testing = false; T.result = r; renderSetup(); })
-      .catch(e => { T.testing = false; T.result = {ok: false, summary: e.message, failed: []}; renderSetup(); });
+    T.testing = true; T.result = null; renderSetup();
+    call('selftest').catch(e => ({ok: false, summary: e.message, failed: []}))
+      .then(r => { T.testing = false; T.result = r; renderSetup(); });
   };
-  const rows = done ? [
-    h('div', {class: 'hello'}, h('img', {src: LOGO, alt: ''}), h('h1', {}, 'Installed'),
-      h('p', {class: 'sub'}, 'Create an instance, add mods and press Play.')),
+  const rows = T.installed ? [
+    head('Ready to play', `HeroContainer ${T.version} is installed.`),
     T.testing ? banner('warn', 'shield', 'Testing the sandbox…', 'When a small window opens, click inside it.') :
       T.result ? banner(T.result.ok ? 'ok' : 'bad', T.result.ok ? 'shield' : 'warn', T.result.ok ? 'The sandbox works on this PC' : 'The self-test found a problem',
-        T.result.summary, ...(T.result.failed || []).map(f => h('div', {class: 'sub'}, f))) : null,
-    h('div', {class: 'actions', style: 'margin-top:20px'}, h('span', {class: 'sp'}),
-      btn('Close', () => call('close'), 'big'), btn('Open HeroContainer', () => call('openApp').then(() => call('close')).catch(fail), 'primary big')),
+        T.result.summary, ...(T.result.failed || []).map(f => h('div', {class: 'sub'}, f))) :
+        group(row('Test the sandbox', 'Tries to break out, which takes a minute. It briefly uses the microphone and takes a tiny screen picture to see what a mod could do. Nothing is saved', btn('Run test', runTest, '', 'shield'))),
+    h('div', {class: 'actions foot'}, h('span', {class: 'sp'}), btn('Close', () => call('close'), 'big'),
+      btn('Open HeroContainer', () => call('openApp').then(() => call('close')).catch(fail), 'primary big', 'play', {disabled: !!T.testing})),
   ] : [
-    h('div', {class: 'hello'}, h('img', {src: LOGO, alt: ''}), h('h1', {}, T.old ? 'Update HeroContainer' : 'Install HeroContainer'),
-      h('p', {class: 'sub'}, 'Plays Minecraft and its mods inside a Windows sandbox. Version ' + T.version)),
+    head(T.old ? same ? 'Repair HeroContainer' : 'Update HeroContainer' : 'Install HeroContainer',
+      T.old && !same ? `${T.old} → ${T.version}` : `Minecraft and its mods, inside a sandbox · ${T.version}`),
     T.error ? banner('bad', 'warn', 'Not installed', T.error) : null,
     group(
-      row('Installs to', T.dir, null),
-      row('Desktop shortcut', 'A Start menu entry is always added', desktop),
-      row('Test the sandbox afterwards', 'Briefly uses the microphone and takes a tiny screen picture to see what a mod could do. Nothing is saved', test)),
-    h('p', {class: 'note'}, 'No administrator rights. Minecraft itself is downloaded when you create your first instance.'),
-    h('div', {class: 'actions', style: 'margin-top:20px'}, busy ? h('span', {class: 'spin'}) : null, h('span', {class: 'sub'}, busy || ''), h('span', {class: 'sp'}),
-      btn('Cancel', () => call('close'), 'big', null, {disabled: !!busy}), btn(T.old ? 'Update' : 'Install', install, 'primary big', null, {disabled: !!busy})),
+      pick('desktop', 'Desktop shortcut', 'The Start menu gets one either way'),
+      pick('command', 'Terminal command', 'Type herocontainer in any new terminal'),
+      pick('updates', 'Update automatically', 'New versions install themselves when HeroContainer opens')),
+    h('p', {class: 'note'}, 'For your Windows user only, without administrator rights. Your instances and worlds stay as they are.'),
+    h('p', {class: 'note path'}, T.dir),
+    h('div', {class: 'actions foot'}, T.busy ? h('span', {class: 'spin'}) : null, h('span', {class: 'sub'}, T.busy ? 'Installing…' : ''), h('span', {class: 'sp'}),
+      btn('Cancel', () => call('close'), 'big', null, {disabled: !!T.busy}),
+      btn(T.old ? same ? 'Repair' : 'Update' : 'Install', install, 'primary big', null, {disabled: !!T.busy})),
   ];
   $app.replaceChildren(h('main', {}, h('div', {class: 'strip'}), h('div', {id: 'view'}, ...rows.filter(Boolean))));
 }
@@ -807,7 +831,7 @@ buildWindowButtons();
 if (PAGE === 'app') {
   watch();
 } else if (PAGE === 'setup') {
-  call('setup').then(s => { T = {...s, desktop: true, test: true}; renderSetup(); }).catch(fail);
+  call('setup').then(s => { T = {...s, command: true}; renderSetup(); }).catch(fail);
 } else {
   T = {}; renderUninstall();
 }

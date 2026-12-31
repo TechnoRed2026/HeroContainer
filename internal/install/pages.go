@@ -10,6 +10,10 @@ import (
 type pageRequest struct {
 	Value bool   `json:"value"`
 	Text  string `json:"text"`
+
+	Desktop bool `json:"desktop"`
+	Command bool `json:"command"`
+	Updates bool `json:"updates"`
 }
 
 func parse(args string) (r pageRequest, err error) {

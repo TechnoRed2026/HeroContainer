@@ -41,7 +41,8 @@ func (h *host) OpenFolder(d string) error { h.opened = append(h.opened, d); retu
 func (h *host) NewestJava() (string, error) {
 	return "", errors.New("no Java yet")
 }
-func (h *host) OpenPage(p string) error { h.opened = append(h.opened, p); return nil }
+func (h *host) OpenPage(p string) error    { h.opened = append(h.opened, p); return nil }
+func (h *host) StartUpdate(p string) error { h.opened = append(h.opened, p); return nil }
 func (h *host) Start(_ context.Context, args []string, line func([]byte)) error {
 	if h.start == nil {
 		return errors.New("no program")

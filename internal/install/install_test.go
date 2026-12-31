@@ -10,10 +10,14 @@ import (
 )
 
 type fake struct {
+	path  string
 	links []Shortcut
 	entry *Entry
 	fail  error
 }
+
+func (f *fake) AddPath(dir string) error    { f.path = withPath(f.path, dir); return nil }
+func (f *fake) RemovePath(dir string) error { f.path = withoutPath(f.path, dir); return nil }
 
 func (f *fake) CreateShortcut(s Shortcut) error {
 	f.links = append(f.links, s)
@@ -173,5 +177,22 @@ func TestUninstallKeepsData(t *testing.T) {
 	}
 	if _, err := os.Stat(p.Dir); err == nil {
 		t.Fatal("empty program folder kept")
+	}
+}
+
+func TestPathValue(t *testing.T) {
+	const dir = `C:\Users\a\AppData\Local\Programs\HeroContainer`
+	for old, want := range map[string]string{
+		"":                              dir,
+		`%USERPROFILE%\bin;C:\Go\bin`:   `%USERPROFILE%\bin;C:\Go\bin;` + dir,
+		`C:\Go\bin;`:                    `C:\Go\bin;` + dir,
+		strings.ToLower(dir) + `\;C:\x`: strings.ToLower(dir) + `\;C:\x`,
+	} {
+		if got := withPath(old, dir); got != want {
+			t.Errorf("%q: %q", old, got)
+		}
+	}
+	if got := withoutPath(`C:\a;;`+dir+`\;C:\b;`, dir); got != `C:\a;;C:\b;` {
+		t.Errorf("%q", got)
 	}
 }

@@ -93,6 +93,13 @@ input::placeholder{color:var(--faint)}
 .item[aria-current=true] .who small{color:inherit;opacity:.8}
 #who{padding:8px 10px;border-top:1px solid var(--line);flex:none}
 .item.account{margin:0}
+#fresh{padding:0 10px 8px;flex:none}
+#fresh:empty{display:none}
+.item.update{margin:0;background:color-mix(in srgb,var(--accent) 16%,transparent);padding-left:12px}
+.item.update:hover{background:color-mix(in srgb,var(--accent) 26%,transparent)}
+.item.update svg{color:var(--accent)}
+.actions.foot{margin-top:22px}
+.note.path{user-select:text;overflow-wrap:anywhere}
 .tile.face{border-radius:50%;--c:#5a5a62}
 .tile{--c:#8e8e93;position:relative;width:28px;height:28px;border-radius:8px;flex:none;display:grid;place-items:center;color:#fff;font-weight:700;font-size:13px;
   background:linear-gradient(180deg,color-mix(in srgb,var(--c) 82%,#fff),var(--c));box-shadow:0 1px 2px rgba(0,0,0,.25),inset 0 0 0 .5px rgba(255,255,255,.2)}

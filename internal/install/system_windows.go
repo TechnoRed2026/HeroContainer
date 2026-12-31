@@ -73,6 +73,65 @@ func (windowsSystem) Unregister() error {
 	return err
 }
 
+// editPath changes the current user's PATH. The kind of value is kept, because
+// others may use %variables% in it.
+func editPath(edit func(string) string) error {
+	k, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	old, kind, err := k.GetStringValue("Path")
+	if errors.Is(err, registry.ErrNotExist) {
+		kind = registry.EXPAND_SZ
+	} else if err != nil {
+		return err // never overwrite what could not be read
+	}
+	value := edit(old)
+	if value == old {
+		return nil
+	}
+	if kind == registry.EXPAND_SZ {
+		err = k.SetExpandStringValue("Path", value)
+	} else {
+		err = k.SetStringValue("Path", value)
+	}
+	if err != nil {
+		return err
+	}
+	// Tell Explorer, so that new terminals see it.
+	name, err := windows.UTF16PtrFromString("Environment")
+	if err != nil {
+		return err
+	}
+	const broadcast, settingChange, abortIfHung = 0xffff, 0x001a, 0x0002
+	windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW").Call(
+		broadcast, settingChange, 0, uintptr(unsafe.Pointer(name)), abortIfHung, 2000, 0)
+	return nil
+}
+
+func (windowsSystem) AddPath(dir string) error {
+	return editPath(func(v string) string { return withPath(v, dir) })
+}
+
+func (windowsSystem) RemovePath(dir string) error {
+	return editPath(func(v string) string { return withoutPath(v, dir) })
+}
+
+// installedVersion is the version that is installed now, or "".
+func installedVersion() string {
+	k, err := registry.OpenKey(registry.CURRENT_USER, uninstallKey, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer k.Close()
+	v, _, err := k.GetStringValue("DisplayVersion")
+	if err != nil {
+		return ""
+	}
+	return v
+}
+
 // CreateShortcut writes a .lnk through the Windows shell's own COM object.
 func (windowsSystem) CreateShortcut(s Shortcut) error {
 	runtime.LockOSThread()

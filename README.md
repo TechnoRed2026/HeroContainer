@@ -1,13 +1,13 @@
 <img src="assets/icon.png" width="96" alt="">
 
-# HeroContainer 0.7.0
+# HeroContainer 0.8.0
 
 A Minecraft Java launcher that runs the game and its mods inside a Windows AppContainer
 sandbox. It downloads Minecraft, Java and the mod loader itself, and finds mods, modpacks,
 resource packs and shaders on Modrinth's public site. Modrinth App is not needed.
 
 **Status:** on Windows 10 the sandbox passed its self-test (0.3.0: 35 passed, 0 failed) and a
-real game started through it from Modrinth App (0.5.0). **The launcher, new in 0.7.0, has not
+real game started through it from Modrinth App (0.5.0). **The launcher, new since 0.7.0, has not
 run on a real Windows PC yet.** Its launch commands were checked against the real version files
 of Minecraft 1.0 to 26.4.1, NeoForge and Forge; downloads, sign-in and the window were tested
 with a made-up internet and a stand-in for the sandbox.
@@ -16,28 +16,33 @@ with a made-up internet and a stand-in for the sandbox.
 
 ## Install
 
-Paste this into **PowerShell** on Windows:
+Paste this into **PowerShell**. It downloads the ready-made installer and opens it; nothing is
+built on your PC. It also updates an older version.
+
+```powershell
+$d = "$env:TEMP\hc-setup"; ri $d -r -fo -ea 0; git clone -q --depth 1 -b dist https://github.com/TechnoRed2026/HeroContainer.git $d; & "$d\HeroContainer-Setup.exe"
+```
+
+While the repository is private this needs [Git](https://git-scm.com/download/win), signed in to
+GitHub (it asks the first time). Once it is public, this is enough, without Git:
 
 ```powershell
 irm https://raw.githubusercontent.com/TechnoRed2026/HeroContainer/main/scripts/get.ps1 | iex
 ```
 
-It installs Git and Go with `winget` if they are missing, keeps the source in
-`%LOCALAPPDATA%\HeroContainer\src`, builds it, installs HeroContainer for your user and opens it.
-Run the same line again to update.
+HeroContainer goes to `%LOCALAPPDATA%\Programs\HeroContainer`, with a Start menu entry, an entry
+under Windows' "Installed apps" and the command `herocontainer` for terminals. It needs no admin
+rights. Windows 10 or 11, NTFS drives. The installer is not signed, so SmartScreen may warn.
+On an ARM PC, build it from a clone: `scripts\get.ps1 -FromSource`.
 
-The line above needs a **public** repository. While it is private, use this instead (needs Git
-and Go, and Git asks you to sign in to GitHub):
+## Updates
 
-```powershell
-git clone https://github.com/TechnoRed2026/HeroContainer.git "$env:LOCALAPPDATA\HeroContainer\src"; & "$env:LOCALAPPDATA\HeroContainer\src\scripts\install.bat"
-```
+HeroContainer looks for a new version when it opens and every six hours, downloads it in the
+background, checks its checksum and installs it the next time it opens. **Restart to update**
+does it at once. Never while a game is running. Turn it off under **Settings > Updates**.
 
-From a clone you can also double-click `scripts\install.bat`, and `scripts\update.bat` later.
-
-HeroContainer goes to `%LOCALAPPDATA%\Programs\HeroContainer`, with a Start menu entry and an
-entry under Windows' "Installed apps". HeroContainer itself needs no admin rights. Windows 10
-or 11, NTFS drives. Open the **Self-test** page once to check that the sandbox works on your PC.
+While the repository is private, updates come through Git with the sign-in Git has stored;
+HeroContainer does not see it. `scripts\update.bat` in a clone does the same by hand.
 
 The window uses the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally have.
 Without it, games are still protected.
@@ -147,6 +152,7 @@ Change permissions in the window or the menu, or in
 `%LOCALAPPDATA%\HeroContainer\settings.toml`:
 
 ```toml
+# auto_update = false                  # do not install new versions by itself
 # modrinth_app = true                  # also show Modrinth App's instances
 # profiles = 'D:\Modrinth\profiles'   # only if you moved their folder
 
@@ -253,6 +259,9 @@ Go 1.26 or newer:
 
 The build writes `dist\HeroContainer-Setup.exe`, with the three programs inside it.
 
+To publish a version: raise `internal/version`, commit, and run `scripts/release.sh "What is new"`.
+It tests, builds and replaces the `dist` branch, from which every copy updates itself.
+
 | Folder | What is in it |
 | --- | --- |
 | `.` | `herocontainer.exe` (commands, menu) and `herocontainerw.exe` (the wrapper) |
@@ -263,6 +272,7 @@ The build writes `dist\HeroContainer-Setup.exe`, with the three programs inside 
 | `internal/content` | mods, modpacks, resource packs and shaders from Modrinth |
 | `internal/account`, `internal/profile` | the sign-in; the instances |
 | `internal/modrinth` | understanding games that Modrinth App starts |
+| `internal/update` | looking for new versions and installing them |
 | `internal/gui`, `internal/window`, `internal/install` | the pages, the Windows window, install and uninstall |
 | `internal/selftest` | the break-out checks |
 

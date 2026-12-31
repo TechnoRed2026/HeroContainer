@@ -98,6 +98,17 @@ func (Host) OpenPage(address string) error {
 	return shellExecute("open", address)
 }
 
+// StartUpdate runs a new version's installer without a window; it opens
+// HeroContainer again when it is done.
+func (Host) StartUpdate(setup string) error {
+	cmd := exec.Command(setup, "/S", "/open")
+	cmd.Dir = filepath.Dir(setup)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
+
 // Start runs herocontainer.exe, which does the installing and the launching. It
 // goes on when this window is closed, so a game is not interrupted.
 func (h Host) Start(ctx context.Context, args []string, line func([]byte)) error {

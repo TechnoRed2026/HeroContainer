@@ -310,6 +310,49 @@ func (a *App) page(r request) error {
 	return errors.New("unknown page")
 }
 
+// WatchUpdates looks for a new version now and then, until ctx is done.
+func (a *App) WatchUpdates(ctx context.Context) {
+	for wait := 3 * time.Second; ; wait = 6 * time.Hour {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		if s, err := a.Launcher.Store.Settings(); err == nil && s.AutoUpdate() {
+			a.Updates.Check(ctx) // the Settings page shows what went wrong
+		}
+	}
+}
+
+// ApplyUpdate starts the installer of a downloaded version. The window has to
+// close when it returns without an error. byItself is for the start of the
+// program, before anything is shown.
+func (a *App) ApplyUpdate(byItself bool) error {
+	if a.Updates == nil {
+		return errors.New("this copy cannot update itself")
+	}
+	if byItself {
+		if s, err := a.Launcher.Store.Settings(); err != nil || !s.AutoUpdate() {
+			return errors.New("automatic updates are off")
+		}
+	}
+	running, err := a.Launcher.Running()
+	if err != nil {
+		return err
+	}
+	if len(running) > 0 {
+		return fmt.Errorf("close Minecraft first: %s is running", running[0].Instance)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, j := range a.jobs {
+		if j.Error == "" {
+			return errors.New("wait until the download has finished")
+		}
+	}
+	return a.Updates.Apply(byItself, a.Host.StartUpdate)
+}
+
 type release struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
@@ -473,6 +516,19 @@ func (a *App) launcherCall(method string, r request) (any, error) {
 		return nil, a.change(func(s *store.Settings) error { s.Modrinth = &r.Value; a.watchers = nil; return nil })
 	case "page":
 		return nil, a.page(r)
+
+	case "autoUpdate":
+		return nil, a.change(func(s *store.Settings) error { s.Updates = &r.Value; return nil })
+	case "checkUpdate":
+		if a.Updates == nil {
+			return nil, errors.New("this copy cannot update itself")
+		}
+		if err := a.Updates.Check(ctx); err != nil {
+			return nil, err
+		}
+		return a.Updates.Status(), nil
+	case "applyUpdate":
+		return nil, a.ApplyUpdate(false)
 	}
 	return nil, fmt.Errorf("unknown request %q", method)
 }

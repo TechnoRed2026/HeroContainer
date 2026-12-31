@@ -20,6 +20,7 @@ import (
 	"herocontainer/internal/sandbox"
 	"herocontainer/internal/selftest"
 	"herocontainer/internal/store"
+	"herocontainer/internal/update"
 )
 
 // Host is what the window needs from Windows.
@@ -33,6 +34,8 @@ type Host interface {
 	Start(ctx context.Context, args []string, line func([]byte)) error
 	// OpenPage opens a website in the browser. Only this program chooses which.
 	OpenPage(address string) error
+	// StartUpdate runs a new version's installer, which opens it afterwards.
+	StartUpdate(setup string) error
 	NewestJava() (string, error)
 }
 
@@ -42,6 +45,7 @@ type App struct {
 	Launcher *launcher.Launcher
 	Host     Host
 	Wrapper  func() (line string, found bool)
+	Updates  *update.Updater // nil when this copy cannot update itself
 
 	mu       sync.Mutex // settings and everything below
 	watchers map[string]*launcher.Watcher
@@ -129,6 +133,8 @@ type State struct {
 	ClientID     string         `json:"clientId"`
 	Login        loginState     `json:"login"`
 	ShowModrinth bool           `json:"showModrinth"`
+	AutoUpdate   bool           `json:"autoUpdate"`
+	Update       *update.Status `json:"update"`
 	Adding       []job          `json:"adding"` // modpacks being installed
 }
 
@@ -169,6 +175,11 @@ func (a *App) State() State {
 	problem(err)
 	s.Defaults, s.ProfilesSet = effective(settings.For("")), settings.Profiles
 	s.ClientID, s.ShowModrinth = settings.ClientID, settings.ShowModrinth()
+	s.AutoUpdate = settings.AutoUpdate()
+	if a.Updates != nil {
+		u := a.Updates.Status()
+		s.Update = &u
+	}
 	if s.ShowModrinth {
 		s.Profiles, err = a.Launcher.Profiles()
 		problem(err)

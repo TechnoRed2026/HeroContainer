@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1"
+	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
@@ -168,6 +169,20 @@ func (c *Client) Bytes(ctx context.Context, address string) ([]byte, error) {
 	return out, err
 }
 
+// Stream writes a file to w, which is emptied before another try.
+func (c *Client) Stream(ctx context.Context, address string, w *os.File) error {
+	return c.do(ctx, http.MethodGet, address, nil, nil, func(r io.Reader) error {
+		if _, err := w.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if err := w.Truncate(0); err != nil {
+			return err
+		}
+		_, err := io.Copy(w, r)
+		return err
+	})
+}
+
 // JSON fetches a description into v.
 func (c *Client) JSON(ctx context.Context, address string, v any) error {
 	return c.Send(ctx, http.MethodGet, address, nil, nil, v)
@@ -186,6 +201,7 @@ type File struct {
 	Path   string
 	SHA1   string // at least one checksum, unless the server offers none
 	SHA512 string
+	SHA256 string
 	Size   int64 // 0 when unknown
 }
 
@@ -307,7 +323,7 @@ func Check(w io.Writer, from io.Reader, f File) error {
 	}
 	var sums []sum
 	out := []io.Writer{w}
-	for _, s := range []sum{{f.SHA1, sha1.New()}, {f.SHA512, sha512.New()}} {
+	for _, s := range []sum{{f.SHA1, sha1.New()}, {f.SHA512, sha512.New()}, {f.SHA256, sha256.New()}} {
 		if s.want != "" {
 			sums, out = append(sums, s), append(out, s.h)
 		}

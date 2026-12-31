@@ -40,6 +40,9 @@ type Entry struct {
 // System is what an install needs from Windows, so tests can replace it.
 type System interface {
 	CreateShortcut(Shortcut) error
+	// AddPath makes the programs in a folder work as commands in a terminal.
+	AddPath(dir string) error
+	RemovePath(dir string) error
 	Register(Entry) error
 	Unregister() error
 }
@@ -61,6 +64,7 @@ func (p Paths) Installed() bool {
 type Request struct {
 	Files   fs.FS // the payload
 	Desktop bool
+	Command bool // herocontainer as a command in a terminal
 	Version string
 }
 
@@ -102,6 +106,11 @@ func Install(p Paths, r Request, sys System) error {
 		err := sys.CreateShortcut(Shortcut{Path: link, Target: p.App(), Dir: p.Dir, Description: "Play Minecraft inside a sandbox"})
 		if err != nil {
 			return fmt.Errorf("creating the shortcut %s: %w", link, err)
+		}
+	}
+	if r.Command {
+		if err := sys.AddPath(p.Dir); err != nil {
+			return fmt.Errorf("adding the herocontainer command: %w", err)
 		}
 	}
 	return sys.Register(Entry{
@@ -221,6 +230,9 @@ func Uninstall(p Paths, r Removal, sys System) error {
 		}
 	}
 	os.Remove(p.Dir) // only when empty
+	if err := sys.RemovePath(p.Dir); err != nil {
+		return err
+	}
 	if r.Data {
 		// RemoveAll deletes links and junctions themselves, never what they
 		// point at, so a game cannot steer it elsewhere.
@@ -229,6 +241,29 @@ func Uninstall(p Paths, r Removal, sys System) error {
 		}
 	}
 	return sys.Unregister()
+}
+
+func samePath(a, b string) bool {
+	clean := func(s string) string { return strings.TrimRight(strings.Trim(strings.TrimSpace(s), `"`), `\/`) }
+	return strings.EqualFold(clean(a), clean(b))
+}
+
+// withPath adds a folder to the end of a PATH value, unless it is there already.
+func withPath(value, dir string) string {
+	for _, p := range strings.Split(value, ";") {
+		if samePath(p, dir) {
+			return value
+		}
+	}
+	if value == "" || strings.HasSuffix(value, ";") {
+		return value + dir
+	}
+	return value + ";" + dir
+}
+
+// withoutPath takes a folder out of a PATH value and changes nothing else.
+func withoutPath(value, dir string) string {
+	return strings.Join(slices.DeleteFunc(strings.Split(value, ";"), func(p string) bool { return samePath(p, dir) }), ";")
 }
 
 func sameFile(a, b string) bool {
