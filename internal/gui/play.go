@@ -45,23 +45,25 @@ type loginState struct {
 
 const webTimeout = 10 * time.Minute
 
-// account is the player's name, and whether it can only play offline.
-func (a *App) account(problem func(error)) (name string, offline bool) {
+// accounts is the list to choose from, the one that plays, and whether this
+// user is known to own Minecraft.
+func (a *App) accounts(problem func(error)) (list []account.Entry, current account.Entry, owns bool) {
+	list = []account.Entry{}
 	if a.Launcher.Account == nil {
-		return "", false
+		return
 	}
-	who, err := a.Launcher.Account.Load()
-	if err == nil {
-		return who.Name, false
-	}
-	if !errors.Is(err, account.ErrSignedOut) {
+	found, err := a.Launcher.Account.List()
+	if err != nil {
 		problem(err)
-		return "", false
+		return
 	}
-	if o, err := a.Launcher.Account.Owner(); err == nil {
-		return o.Name, true
+	for _, e := range found {
+		list = append(list, e)
+		if e.Selected {
+			current = e
+		}
 	}
-	return "", false
+	return list, current, a.Launcher.Account.Owns()
 }
 
 // begin registers a job, unless one with that name is running.
@@ -545,7 +547,13 @@ func (a *App) launcherCall(method string, r request) (any, error) {
 		a.logins++
 		a.login = loginState{}
 		return nil, nil
-	case "signOut":
+	case "addOffline":
+		return nil, l.Account.AddOffline(strings.TrimSpace(r.Text))
+	case "useAccount":
+		return nil, l.Account.Use(r.Text)
+	case "removeAccount":
+		return nil, l.Account.Remove(r.Text)
+	case "forgetAccounts":
 		return nil, l.Account.SignOut()
 	case "showModrinth":
 		return nil, a.change(func(s *store.Settings) error { s.Modrinth = &r.Value; a.watchers = nil; return nil })

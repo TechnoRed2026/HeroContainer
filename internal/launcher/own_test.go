@@ -252,3 +252,29 @@ func TestOfflineNeedsAConfirmedOwner(t *testing.T) {
 		t.Fatal(args)
 	}
 }
+
+func TestOfflineNamePlaysTheDemoUntilOwnershipIsConfirmed(t *testing.T) {
+	s, w := newOwn(t)
+	same := func(b []byte) ([]byte, error) { return b, nil }
+	s.l.Account.Protect, s.l.Account.Open = same, same
+	if err := s.l.Account.AddOffline("Steve"); err != nil {
+		t.Fatal(err)
+	}
+	play := func() []string {
+		t.Helper()
+		if _, err := s.l.Play(context.Background(), "Mine"); err != nil {
+			t.Fatal(err)
+		}
+		return s.box.spec.Args
+	}
+	if args := play(); !slices.Contains(args, "--demo") || !slices.Contains(args, "Steve") {
+		t.Fatal(args)
+	}
+	w.Pages["https://api.minecraftservices.com/minecraft/profile"] = []byte(`{"id":"abc","name":"Alex"}`)
+	if _, err := s.l.Account.Confirm(context.Background(), "session"); err != nil {
+		t.Fatal(err)
+	}
+	if args := play(); slices.Contains(args, "--demo") || !slices.Contains(args, "Steve") {
+		t.Fatal(args)
+	}
+}

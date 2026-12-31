@@ -211,8 +211,8 @@ function drawSide() {
     [h('div', {class: 'none'}, S.instances.length ? 'No match' : 'No instances yet')]));
   document.getElementById('who').replaceChildren(
     h('button', {type: 'button', class: 'item account', onclick: accountDialog},
-      h('span', {class: 'tile face'}, S.account ? [...S.account][0].toUpperCase() : icon('user')),
-      h('div', {class: 'who'}, h('b', {}, S.account || 'Not signed in'), h('small', {}, accountText()))));
+      face(S.account),
+      h('div', {class: 'who'}, h('b', {}, S.account || 'No account'), h('small', {}, accountText()))));
 }
 
 function render() {
@@ -411,23 +411,51 @@ function deleteDialog(i) {
       btn('Delete', () => call('delete', {instance: i.name}).then(() => { d.close(); go('home'); refresh(); }).catch(d.problem), 'danger big', 'trash')));
 }
 
-const accountText = () => !S.account ? 'Plays the demo' : S.offline ? 'Offline · singleplayer' : 'Minecraft account';
+function accountKind(kind) {
+  if (kind === 'microsoft') return 'Microsoft account';
+  if (kind === 'owner') return 'Confirmed owner · singleplayer';
+  return S.owns ? 'Offline name · singleplayer' : 'Offline name · demo only';
+}
+const accountText = () => S.account ? accountKind(S.accountKind) : 'Plays the demo';
+const face = name => h('span', {class: 'tile face'}, name ? [...name][0].toUpperCase() : icon('user'));
 let accountOpen = null; // the dialog, while it is open
 function accountDialog() {
   const body = h('div', {class: 'stack'});
-  const d = dialog('Minecraft account', body, h('div', {class: 'actions end'}, btn('Close', () => d.close(), 'big')));
+  const d = dialog('Accounts', body, h('div', {class: 'actions end'}, btn('Close', () => d.close(), 'big')));
+  // Made once, so that redrawing keeps what was typed and what is unfolded.
+  const name = h('input', {type: 'text', maxLength: 16, placeholder: 'Player name', spellcheck: false, 'aria-label': 'Offline player name'});
+  const add = () => {
+    d.problem(null);
+    call('addOffline', {text: name.value}).then(() => { name.value = ''; name.blur(); return refresh(); }).catch(d.problem);
+  };
+  name.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+  const offline = h('div', {class: 'stack gap'},
+    h('h2', {}, 'Add an offline name'),
+    h('div', {class: 'actions wide'}, name, btn('Add', add, '', 'plus')));
+  const id = h('input', {type: 'text', placeholder: 'Application (client) ID', spellcheck: false, 'aria-label': 'Application ID'});
+  const parts = {name, offline, id, typed: false};
   let last = '';
   accountOpen = () => {
-    const now = JSON.stringify([S.account, S.offline, S.clientId, S.login]);
-    if (now === last || body.contains(document.activeElement) && document.activeElement.matches('input')) return;
+    const now = JSON.stringify([S.accounts, S.owns, S.clientId, S.login, S.problem]);
+    if (now === last || body.contains(document.activeElement) && document.activeElement === id) return;
     last = now;
-    body.replaceChildren(...accountBody(d).filter(Boolean));
+    const typing = document.activeElement === name;
+    body.replaceChildren(...accountBody(d, parts).filter(Boolean));
+    if (typing) name.focus();
   };
   d.addEventListener('close', () => { accountOpen = null; });
   accountOpen();
 }
 
-function accountBody(d) {
+function accountRow(d, a) {
+  const run = (method) => () => { d.problem(null); call(method, {text: a.id}).then(refresh).catch(d.problem); };
+  return h('div', {class: 'row'}, face(a.name),
+    h('div', {class: 'grow'}, h('b', {}, a.name), h('small', {}, accountKind(a.kind))),
+    a.selected ? h('span', {class: 'inuse'}, icon('check'), 'In use') : btn('Use', run('useAccount')),
+    btn('', run('removeAccount'), 'quiet round', 'trash', {title: 'Remove', 'aria-label': 'Remove ' + a.name}));
+}
+
+function accountBody(d, parts) {
   const L = S.login;
   if (L.code) return [
     h('p', {class: 'sub'}, 'Type this code on Microsoft’s page and sign in there. This window notices when you are done.'),
@@ -435,29 +463,40 @@ function accountBody(d) {
     h('div', {class: 'actions'}, btn('Copy code and open the page', () => call('copy', {text: L.code}).then(() => call('page', {kind: 'login'})).catch(d.problem), 'primary big', 'window'),
       btn('Cancel', () => call('signInCancel').then(refresh).catch(d.problem), 'big'))];
   if (L.busy) return [h('div', {class: 'actions'}, h('span', {class: 'spin'}), h('span', {class: 'sub'}, 'Asking Microsoft for a code…'))];
-  const forget = () => call('signOut').then(refresh).catch(d.problem);
-  if (S.account && !S.offline) return [
-    group(row(S.account, 'Signed in. The sign-in is encrypted for your Windows user', btn('Sign out', forget))),
-    h('p', {class: 'note'}, 'Mods run in the same program as the game, so a bad mod can read the session it plays with. Only add mods you trust.')];
-  const id = h('input', {type: 'text', value: S.clientId, placeholder: 'Application (client) ID', spellcheck: false, 'aria-label': 'Application ID'});
+
+  const {id} = parts;
+  id.value = S.clientId;
   const save = () => { d.problem(null); id.blur(); call('clientId', {text: id.value}).then(() => { toast('Saved'); refresh(); }).catch(d.problem); };
-  const own = h('details', {open: !!(S.clientId || L.error)}, h('summary', {}, 'Sign in here with an application ID of your own'),
+  const signIn = () => { d.problem(null); call('signIn').then(refresh).catch(d.problem); };
+  const setup = h('details', {open: !!L.error || !S.clientId && parts.wantsSetup},
+    h('summary', {}, S.clientId ? 'Change the application ID' : 'Set up Microsoft sign-in'),
     h('div', {class: 'stack gap'},
-      L.error ? banner('bad', 'warn', 'Not signed in', L.error) : null,
-      S.clientId ? h('div', {class: 'actions'}, btn('Sign in with Microsoft', () => { d.problem(null); call('signIn').then(refresh).catch(d.problem); }, 'primary big', 'user')) : null,
-      h('p', {class: 'sub'}, 'This also opens online servers from HeroContainer. Register an application at Microsoft (personal accounts only, public client flows allowed), ask Mojang to approve it, then paste its ID.'),
+      h('p', {class: 'sub'}, 'Register an application at Microsoft (personal accounts only, public client flows allowed), ask Mojang to approve it, then paste its ID.'),
       h('div', {class: 'actions'}, btn('Microsoft Entra', () => call('page', {kind: 'azure'}).catch(d.problem), '', 'window'), btn('Mojang’s form', () => call('page', {kind: 'approval'}).catch(d.problem), '', 'window')),
       h('div', {class: 'actions wide'}, id, btn('Save', save))));
-  if (S.offline) return [
-    group(row(S.account, 'Confirmed as the owner of Minecraft. Plays offline', btn('Forget', forget))),
-    h('p', {class: 'sub'}, 'Singleplayer has the full game. For online servers, press Play in Modrinth App: it is signed in, and the game still runs in this sandbox.'), own];
-  return [
-    h('p', {class: 'sub'}, 'Until HeroContainer knows that you own Minecraft, it starts the free demo. Modrinth App is signed in already, so it can confirm that once:'),
+  setup.addEventListener('toggle', () => { parts.wantsSetup = setup.open; });
+
+  const confirm = S.owns ? null : h('details', {open: parts.wantsConfirm}, h('summary', {}, 'Confirm that you own Minecraft with Modrinth App'),
     group(h('ol', {class: 'steps'},
       h('li', {}, h('div', {}, h('b', {}, 'Copy this line'), commandBox(S.wrapperLine))),
       h('li', {}, h('div', {}, h('b', {}, 'Paste it into Modrinth App'), h('div', {class: 'sub'}, 'Settings → Instance defaults → Wrapper hook. Skip this if it is there already.'))),
-      h('li', {}, h('div', {}, h('b', {}, 'Press Play there once'), h('div', {class: 'sub'}, 'Your name then appears here, and the full game starts from HeroContainer. Your login is not stored.'),
-        h('div', {class: 'actions'}, btn('Open Modrinth App', () => call('openModrinth').catch(d.problem), '', 'window')))))), own];
+      h('li', {}, h('div', {}, h('b', {}, 'Press Play there once'), h('div', {class: 'sub'}, 'Your name then appears in this list. Your login is not stored.'),
+        h('div', {class: 'actions'}, btn('Open Modrinth App', () => call('openModrinth').catch(d.problem), '', 'window'))))))); 
+  confirm?.addEventListener('toggle', () => { parts.wantsConfirm = confirm.open; });
+
+  return [
+    L.error ? banner('bad', 'warn', 'Not signed in', L.error) : null,
+    S.accounts.length ? group(...S.accounts.map(a => accountRow(d, a))) :
+      h('p', {class: 'sub'}, 'No accounts yet. Minecraft starts as its free demo.'),
+    S.accounts.length ? null : btn('Forget saved accounts', () => call('forgetAccounts').then(refresh).catch(d.problem), 'quiet', 'trash', {hidden: !S.problem}),
+    S.owns ? null : h('p', {class: 'note'}, 'Offline names play the demo until HeroContainer knows that you own Minecraft: sign in with Microsoft, or confirm it once below.'),
+    parts.offline,
+    h('h2', {}, 'Add a Microsoft account'),
+    S.clientId ? h('div', {class: 'actions'}, btn('Sign in with Microsoft', signIn, 'primary big', 'user')) :
+      h('p', {class: 'sub'}, 'Needed for online servers. It takes an application ID of your own, approved by Mojang.'),
+    setup,
+    confirm,
+    h('p', {class: 'note'}, 'Mods run in the same program as the game, so a bad mod can read the session it plays with. Only add mods you trust.')];
 }
 
 // ───────────── finding mods and modpacks ─────────────
@@ -759,7 +798,7 @@ const pages = {
     const parts = {
       general: () => [
         h('h2', {class: 'first'}, 'Account'),
-        group(row(S.account || 'Not signed in', accountText(), btn(S.account ? 'Manage' : 'Sign in', accountDialog))),
+        group(row(S.account || 'No account', accountText(), btn('Manage', accountDialog))),
         h('h2', {}, 'Instances'),
         group(row('Import from Modrinth App', 'Copies your instances with their worlds, mods and settings', btn('Import…', () => importDialog()))),
       ],

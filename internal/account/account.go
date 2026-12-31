@@ -13,7 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"herocontainer/internal/download"
@@ -40,43 +42,58 @@ type Account struct {
 	XUID     string    `json:"xuid"`
 }
 
-// Store keeps the account in one file that only this Windows user can decrypt.
+// Store keeps the accounts in one file that only this Windows user can decrypt.
 type Store struct {
 	File    string
 	Web     *download.Client
 	Protect func([]byte) ([]byte, error)
 	Open    func([]byte) ([]byte, error)
 	Sleep   func(context.Context, time.Duration) error // for tests; nil waits
+
+	mu sync.Mutex // one change to the file at a time
 }
 
 // ErrSignedOut means there is no account.
 var ErrSignedOut = errors.New("you are not signed in")
 
-// Load reads the account.
+// Load reads the Microsoft account that plays.
 func (s *Store) Load() (Account, error) {
-	data, err := os.ReadFile(s.File)
-	if errors.Is(err, os.ErrNotExist) {
-		return Account{}, ErrSignedOut
-	}
+	current, err := s.Current()
 	if err != nil {
 		return Account{}, err
 	}
-	var a Account
-	if data, err = s.Open(data); err == nil {
-		err = json.Unmarshal(data, &a)
-	}
+	b, err := s.readBook()
 	if err != nil {
-		return Account{}, fmt.Errorf("the saved sign-in cannot be read; sign out and in again: %w", err)
+		return Account{}, err
 	}
-	return a, nil
+	for _, a := range b.Microsoft {
+		if microsoftID(a) == current.ID {
+			return a, nil
+		}
+	}
+	return Account{}, ErrSignedOut
 }
 
+// save keeps renewed tokens. An account that was removed meanwhile stays gone.
 func (s *Store) save(a Account) error {
-	data, err := json.Marshal(a)
-	if err != nil {
-		return err
-	}
-	return s.write(s.File, data)
+	return s.change(func(b *book) error {
+		for i := range b.Microsoft {
+			if b.Microsoft[i].UUID == a.UUID {
+				b.Microsoft[i] = a
+			}
+		}
+		return nil
+	})
+}
+
+// add keeps a new sign-in and selects it.
+func (s *Store) add(a Account) error {
+	return s.change(func(b *book) error {
+		b.Microsoft = slices.DeleteFunc(b.Microsoft, func(old Account) bool { return old.UUID == a.UUID })
+		b.Microsoft = append(b.Microsoft, a)
+		b.Selected = microsoftID(a)
+		return nil
+	})
 }
 
 // write encrypts data and replaces a file with it.
@@ -100,7 +117,7 @@ func (s *Store) write(file string, data []byte) error {
 	return os.Rename(f.Name(), file)
 }
 
-// SignOut forgets the account and the confirmed owner.
+// SignOut forgets every account and the confirmed owner.
 func (s *Store) SignOut() error {
 	var errs []error
 	for _, file := range []string{s.File, s.ownerFile()} {
@@ -211,7 +228,7 @@ func (s *Store) Finish(ctx context.Context, clientID string, c Code) (Account, e
 				return Account{}, err
 			}
 			a.ClientID = clientID
-			return a, s.save(a)
+			return a, s.add(a)
 		case e.Error == "authorization_pending":
 		case e.Error == "slow_down":
 			c.interval += 5 * time.Second

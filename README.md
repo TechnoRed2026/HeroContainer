@@ -12,6 +12,14 @@ irm https://raw.githubusercontent.com/TechnoRed2026/HeroContainer/main/scripts/g
 
 It builds HeroContainer on your PC and installs it for your Windows user, without admin rights.
 
+## Accounts
+
+Click your name at the bottom left to switch between accounts.
+
+- **Microsoft accounts:** add as many as you need. Signing in needs an application ID of your own that Mojang approved.
+- **Offline names:** play under any name in singleplayer and on offline-mode servers. They get the full game once
+  HeroContainer knows that you own Minecraft (a Microsoft sign-in, or one launch from Modrinth App). Before that they play the demo.
+
 ## Update
 
 Run the same line again.

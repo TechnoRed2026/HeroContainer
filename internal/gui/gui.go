@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"herocontainer/internal/account"
 	"herocontainer/internal/launcher"
 	"herocontainer/internal/modrinth"
 	"herocontainer/internal/sandbox"
@@ -112,25 +113,27 @@ type instanceInfo struct {
 
 // State is everything the page shows.
 type State struct {
-	Version      string         `json:"version"`
-	WrapperLine  string         `json:"wrapperLine"`
-	WrapperFound bool           `json:"wrapperFound"`
-	Profiles     string         `json:"profiles"`
-	ProfilesSet  string         `json:"profilesSet"`
-	DataDir      string         `json:"dataDir"`
-	Problem      string         `json:"problem"`
-	Instances    []instanceInfo `json:"instances"`
-	Launches     []launchInfo   `json:"launches"`
-	Unprotected  []string       `json:"unprotected"`
-	Defaults     choices        `json:"defaults"`
-	Leftovers    int            `json:"leftovers"`
-	Test         testState      `json:"test"`
-	Account      string         `json:"account"` // the player's name, or ""
-	Offline      bool           `json:"offline"` // confirmed owner, but not signed in
-	ClientID     string         `json:"clientId"`
-	Login        loginState     `json:"login"`
-	ShowModrinth bool           `json:"showModrinth"`
-	Adding       []job          `json:"adding"` // modpacks being installed
+	Version      string          `json:"version"`
+	WrapperLine  string          `json:"wrapperLine"`
+	WrapperFound bool            `json:"wrapperFound"`
+	Profiles     string          `json:"profiles"`
+	ProfilesSet  string          `json:"profilesSet"`
+	DataDir      string          `json:"dataDir"`
+	Problem      string          `json:"problem"`
+	Instances    []instanceInfo  `json:"instances"`
+	Launches     []launchInfo    `json:"launches"`
+	Unprotected  []string        `json:"unprotected"`
+	Defaults     choices         `json:"defaults"`
+	Leftovers    int             `json:"leftovers"`
+	Test         testState       `json:"test"`
+	Account      string          `json:"account"`     // the player's name, or ""
+	AccountKind  string          `json:"accountKind"` // microsoft, owner or offline
+	Accounts     []account.Entry `json:"accounts"`
+	Owns         bool            `json:"owns"` // offline names get the full game
+	ClientID     string          `json:"clientId"`
+	Login        loginState      `json:"login"`
+	ShowModrinth bool            `json:"showModrinth"`
+	Adding       []job           `json:"adding"` // modpacks being installed
 }
 
 func effective(e store.Effective) choices {
@@ -174,7 +177,9 @@ func (a *App) State() State {
 		s.Profiles, err = a.Launcher.Profiles()
 		problem(err)
 	}
-	s.Account, s.Offline = a.account(problem)
+	var current account.Entry
+	s.Accounts, current, s.Owns = a.accounts(problem)
+	s.Account, s.AccountKind = current.Name, current.Kind
 	for name, j := range a.jobs {
 		if j.Pack {
 			j := *j

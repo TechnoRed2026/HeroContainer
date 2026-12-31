@@ -268,3 +268,7 @@ dialog .stack .note{margin-left:6px}
   background:var(--raised);border:1px solid var(--line2);box-shadow:var(--shadow)}
 #toast.bad{background:color-mix(in srgb,var(--danger) 30%,var(--surface))}
 @media (max-width:760px){#side{width:220px}.kv>span{width:96px}}
+.row .inuse{display:flex;align-items:center;gap:6px;flex:none;color:var(--accent);font-size:13px;font-weight:500}
+.row .inuse svg{width:16px;height:16px}
+dialog h2{margin:6px 0 0}
+dialog details>.group{margin-top:10px}

@@ -183,18 +183,27 @@ func (l *Launcher) Play(ctx context.Context, name string) (int, error) {
 	return l.start(ctx, l.ownGame(p, installed, player, settings.For(p.Name)), false)
 }
 
-// player is who plays: the signed-in account, or Minecraft's own demo.
+// player is who plays: the selected account, or Minecraft's own demo.
 func (l *Launcher) player(ctx context.Context) (minecraft.Player, error) {
-	a, offline, err := l.Account.Fresh(ctx)
+	current, err := l.Account.Current()
 	if errors.Is(err, account.ErrSignedOut) {
-		o, err := l.Account.Owner()
-		if err != nil {
-			l.say("not signed in: starting Minecraft's demo")
-			return demo, nil
-		}
-		l.say("playing offline as %s: online servers will not let you in", o.Name)
-		return minecraft.Player{Name: o.Name, UUID: o.UUID, Token: "0"}, nil
+		l.say("no account: starting Minecraft's demo")
+		return demo, nil
 	}
+	if err != nil {
+		return minecraft.Player{}, err
+	}
+	if current.Kind != account.Microsoft {
+		p := minecraft.Player{Name: current.Name, UUID: current.UUID, Token: "0"}
+		if current.Kind == account.Offline && !l.Account.Owns() {
+			p.Demo = true
+			l.say("no owner of Minecraft confirmed yet: starting the demo as %s", p.Name)
+			return p, nil
+		}
+		l.say("playing offline as %s: online servers will not let you in", p.Name)
+		return p, nil
+	}
+	a, offline, err := l.Account.Fresh(ctx)
 	if err != nil {
 		return minecraft.Player{}, err
 	}
