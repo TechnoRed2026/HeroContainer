@@ -315,36 +315,6 @@ func (l *Launcher) Remove(name string) error {
 	return errors.Join(os.RemoveAll(filepath.Join(l.Store.Dir, "homes", identity)), os.RemoveAll(l.LogFile(e.Own.Name)))
 }
 
-// Import copies an instance of Modrinth App into HeroContainer. The original is
-// not changed.
-func (l *Launcher) Import(ctx context.Context, name string) (string, error) {
-	e, err := l.Find(name)
-	if err != nil {
-		return "", err
-	}
-	if e.Own != nil {
-		return "", errors.New("that is already HeroContainer's own instance")
-	}
-	if e.Running {
-		return "", errors.New("close the game first")
-	}
-	p := profile.Profile{Minecraft: e.Info.Minecraft, Loader: e.Info.Loader, LoaderVersion: e.Info.LoaderVersion}
-	if p.Loader == minecraft.Vanilla {
-		p.LoaderVersion = ""
-	}
-	if p.Minecraft == "" || p.Loader == "" || (p.Loader != minecraft.Vanilla && p.LoaderVersion == "") {
-		return "", errors.New("its versions are not known yet; start it once in Modrinth App, then try again")
-	}
-	p.Name = l.Own.FreeName(e.Name)
-	if err := l.Own.Create(p); err != nil {
-		return "", err
-	}
-	if err := copyTree(e.Dir, l.Own.GameDir(p.Name)); err != nil {
-		return "", errors.Join(err, l.Own.Delete(p.Name))
-	}
-	return p.Name, nil
-}
-
 // LogFile is where the output of an own instance's last launch is kept.
 func (l *Launcher) LogFile(name string) string {
 	return filepath.Join(l.Store.Dir, "logs", config.Identity(l.Own.GameDir(name))+".log")

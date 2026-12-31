@@ -1,6 +1,6 @@
 <img src="assets/icon.png" width="96" alt="">
 
-# HeroContainer 0.8.0
+# HeroContainer 0.9.0
 
 A Minecraft Java launcher that runs the game and its mods inside a Windows AppContainer
 sandbox. It downloads Minecraft, Java and the mod loader itself, and finds mods, modpacks,
@@ -82,11 +82,21 @@ Signing in needs an application ID, which HeroContainer does not have yet. You s
 
 The sign-in is stored encrypted for your Windows user, in a folder no sandbox may read.
 
-## Modrinth App (optional)
+## Import from Modrinth App
 
-Turn on **Settings > Show Modrinth App's instances** to copy old instances into HeroContainer
-(the originals stay), or to keep playing them from Modrinth App. For the second, Modrinth App
-has to start games through HeroContainer:
+**Library > Import** lists the instances of Modrinth App. Choose some, and their worlds, mods,
+settings and screenshots are copied; the originals stay as they are. Mods that are on Modrinth get
+their names and pictures back and can be updated. HeroContainer reads the versions from earlier
+launches and logs, never from Modrinth's database, where your login is. For an instance it does
+not know, you choose the version. An instance with links to other places is not copied, and the
+message names the link. Close the game first.
+
+![Importing](docs/screenshots/import.png)
+
+## Modrinth App's own launches (optional)
+
+To keep playing instances from Modrinth App but inside the sandbox, turn on **Settings > Advanced >
+Show its instances here**. Modrinth App then has to start games through HeroContainer:
 
 1. Copy the line from Settings, for example:
 
@@ -208,7 +218,7 @@ A sandbox limits damage. It does not make an unknown mod safe.
 ## If something fails
 
 The game is never started outside the sandbox. The instance's page says why, and shows the last
-log under Settings. The Diagnostics page shows your setup and the last launches.
+log under Settings. Settings > Advanced > Diagnostics shows your setup and the last launches.
 
 | Message or symptom | What to do |
 | --- | --- |
@@ -227,7 +237,7 @@ log under Settings. The Diagnostics page shows your setup and the last launches.
 ## First run
 
 Start with a **new instance without mods**, then check: main menu, a new world, keyboard, mouse
-look, sound, fullscreen (F11) and an F2 screenshot. Quit from the game menu; the Running page
+look, sound, fullscreen (F11) and an F2 screenshot. Quit from the game menu; Settings > Advanced > Launches
 should say "closed normally" and the extra drive letters should be gone from Explorer.
 
 To check the isolation itself, use the self-test: it tries to read and write forbidden files,
@@ -243,7 +253,7 @@ If you used Modrinth App's Wrapper hook, **clear it there**, or its games will n
 
 Permissions are added only to the folders above, only for this sandbox's own identity, and
 removed when the game ends. If HeroContainer is killed, a small watcher removes them; after a
-power cut, use Cleanup. Existing permissions and file owners are not changed.
+power cut, use the cleanup under Settings > Advanced > Launches. Existing permissions and file owners are not changed.
 
 ## Other programs
 

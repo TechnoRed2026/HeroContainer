@@ -38,6 +38,7 @@ type Profile struct {
 	Memory        int       `json:"memory,omitempty"` // MB
 	Created       time.Time `json:"created"`
 	Pack          *Item     `json:"pack,omitempty"`
+	Source        string    `json:"source,omitempty"` // the Modrinth App folder it was copied from
 	// Items are keyed by "mods/name.jar", without ".disabled".
 	Items map[string]Item `json:"items,omitempty"`
 }

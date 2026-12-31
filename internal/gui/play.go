@@ -191,6 +191,71 @@ func (a *App) addPack(project, title string) error {
 	return nil
 }
 
+type foundInfo struct {
+	Name      string `json:"name"`
+	Minecraft string `json:"minecraft"`
+	Loader    string `json:"loader"`
+	Mods      int    `json:"mods"`
+	Worlds    int    `json:"worlds"`
+	Imported  bool   `json:"imported"`
+}
+
+func (a *App) importable() (any, error) {
+	all, err := a.Launcher.Importable()
+	if err != nil {
+		return nil, err
+	}
+	folder, err := a.Launcher.Profiles()
+	if err != nil {
+		return nil, err
+	}
+	list := []foundInfo{}
+	for _, f := range all {
+		list = append(list, foundInfo{f.Name, f.Info.Minecraft, f.Info.Loader, f.Mods, f.Worlds, f.Imported})
+	}
+	return map[string]any{"folder": folder, "list": list}, nil
+}
+
+type importInfo struct {
+	Name      string `json:"name"`
+	Minecraft string `json:"minecraft"`
+	Loader    string `json:"loader"`
+}
+
+// importAll copies instances one after the other. One that fails does not stop
+// the rest.
+func (a *App) importAll(list []importInfo) error {
+	if len(list) == 0 {
+		return errors.New("choose at least one instance")
+	}
+	const key = "import"
+	ctx, j, err := a.begin(key, "Import", true)
+	if err != nil {
+		return err
+	}
+	go func() {
+		var problems []error
+		for n, i := range list {
+			a.mu.Lock()
+			if len(list) > 1 {
+				j.Title = fmt.Sprintf("Import %d of %d", n+1, len(list))
+			}
+			a.mu.Unlock()
+			_, err := a.Launcher.Import(ctx, i.Name, minecraft.Target{Minecraft: i.Minecraft, Loader: i.Loader},
+				func(stage string, done, total int64) { a.progress(j, stage, done, total) })
+			if ctx.Err() != nil {
+				problems = []error{ctx.Err()}
+				break
+			}
+			if err != nil {
+				problems = append(problems, fmt.Errorf("%s: %w", i.Name, err))
+			}
+		}
+		a.finish(key, j, errors.Join(problems...))
+	}()
+	return nil
+}
+
 type itemInfo struct {
 	Key     string `json:"key"`
 	Kind    string `json:"kind"`
@@ -415,11 +480,19 @@ func (a *App) launcherCall(method string, r request) (any, error) {
 		}
 		return nil, l.Remove(r.Instance)
 	case "import":
-		name, err := l.Import(ctx, r.Instance)
-		if err != nil {
-			return nil, err
+		return nil, a.importAll(r.Import)
+	case "importable":
+		return a.importable()
+	case "importFolder":
+		path := strings.Trim(strings.TrimSpace(r.Text), `"`)
+		if info, err := os.Stat(path); err != nil || !info.IsDir() || !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("%q is not a folder", path)
 		}
-		return name, a.run("install", name)
+		return nil, a.change(func(s *store.Settings) error {
+			show := s.ShowModrinth() // finding them does not mean showing them
+			s.Modrinth, s.Profiles, a.watchers = &show, path, nil
+			return nil
+		})
 	case "memory":
 		if r.Number < 1024 || r.Number > 65536 {
 			return nil, errors.New("bad amount of memory")

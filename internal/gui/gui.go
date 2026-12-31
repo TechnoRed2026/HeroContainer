@@ -264,6 +264,8 @@ type request struct {
 	Sort          string `json:"sort"`
 	Offset        int    `json:"offset"`
 	Number        int    `json:"number"`
+
+	Import []importInfo `json:"import"`
 }
 
 // Call runs one request of the page. The page can only name instances and

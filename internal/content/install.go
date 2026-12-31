@@ -3,6 +3,8 @@ package content
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha512"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -674,8 +676,42 @@ func packPath(p string) error {
 	return nil
 }
 
-// identify notes which projects a modpack's files are, so that they have names
-// and can be updated.
+// Identify recognises files that did not come from here by their checksums.
+func (m *Manager) Identify(ctx context.Context, name string) error {
+	entries, err := m.List(name)
+	if err != nil {
+		return err
+	}
+	root, err := m.root(name)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var paths []string
+	var files []download.File
+	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if e.Item != nil {
+			continue
+		}
+		f, err := root.Open(onDisk(root, e.Key))
+		if err != nil {
+			return err
+		}
+		h := sha512.New()
+		_, err = io.Copy(h, f)
+		if err = errors.Join(err, f.Close()); err != nil {
+			return err
+		}
+		paths, files = append(paths, e.Key), append(files, download.File{SHA512: hex.EncodeToString(h.Sum(nil))})
+	}
+	return m.identify(ctx, name, paths, files)
+}
+
+// identify notes which projects some files are, so that they have names and can
+// be updated.
 func (m *Manager) identify(ctx context.Context, name string, paths []string, files []download.File) error {
 	keys := map[string]string{}
 	var hashes []string
@@ -703,7 +739,9 @@ func (m *Manager) identify(ctx context.Context, name string, paths []string, fil
 		return err
 	}
 	return m.Profiles.Change(name, func(p *profile.Profile) error {
-		p.Items = map[string]profile.Item{}
+		if p.Items == nil {
+			p.Items = map[string]profile.Item{}
+		}
 		for h, v := range found {
 			h = strings.ToLower(h)
 			if keys[h] == "" {

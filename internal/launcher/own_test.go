@@ -10,6 +10,7 @@ import (
 
 	"herocontainer/internal/account"
 	"herocontainer/internal/config"
+	"herocontainer/internal/content"
 	"herocontainer/internal/fakeweb"
 	"herocontainer/internal/minecraft"
 	"herocontainer/internal/profile"
@@ -145,15 +146,30 @@ func TestRemoveOwn(t *testing.T) {
 }
 
 func TestImport(t *testing.T) {
-	s, _ := newOwn(t)
+	s, w := newOwn(t)
+	w.Modrinth()
+	web := w.Client()
+	s.l.Content = &content.Manager{Service: content.Service{Web: web}, Profiles: s.l.Own, Cache: filepath.Join(s.base, "cache")}
 	if _, err := s.l.Wrap(context.Background(), s.command, s.game, Options{}); err != nil {
 		t.Fatal(err)
 	}
-	on := true
-	if err := s.l.Store.SaveSettings(store.Settings{Profiles: filepath.Dir(s.game), Modrinth: &on}); err != nil {
+	off := false
+	if err := s.l.Store.SaveSettings(store.Settings{Profiles: filepath.Dir(s.game), Modrinth: &off}); err != nil {
 		t.Fatal(err)
 	}
-	name, err := s.l.Import(context.Background(), "My Pack")
+	write(t, filepath.Join(s.game, "mods", "old-name.jar.disabled"), "map one")
+	// Settings that Modrinth App shares between instances.
+	shared := filepath.Join(s.root, "synced-options", "options.txt")
+	write(t, shared, "fov:90")
+	if err := os.Symlink(shared, filepath.Join(s.game, "options.txt")); err != nil {
+		t.Skip(err)
+	}
+	all, err := s.l.Importable()
+	if err != nil || len(all) != 1 || all[0].Info.Minecraft != "1.21.4" || all[0].Worlds != 1 || all[0].Imported {
+		t.Fatalf("%+v %v", all, err)
+	}
+	quiet := func(string, int64, int64) {}
+	name, err := s.l.Import(context.Background(), "My Pack", minecraft.Target{}, quiet)
 	if err != nil || name != "My Pack" {
 		t.Fatal(name, err)
 	}
@@ -162,8 +178,39 @@ func TestImport(t *testing.T) {
 			t.Errorf("%s has no world", dir)
 		}
 	}
-	if e, err := s.l.Find("My Pack"); err != nil || e.Own == nil {
-		t.Fatal("the own instance should win", err)
+	options := filepath.Join(s.l.Own.GameDir(name), "options.txt")
+	if info, err := os.Lstat(options); err != nil || !info.Mode().IsRegular() {
+		t.Fatal("the shared settings are missing or still a link", err)
+	}
+	p, _ := s.l.Own.Load(name)
+	if p.Items["mods/old-name.jar"].Title != "Big Map" {
+		t.Fatalf("the mod was not recognised: %+v", p.Items)
+	}
+	if all, _ = s.l.Importable(); !all[0].Imported {
+		t.Fatal("not marked as imported")
+	}
+
+	// One that was never started: the versions have to be chosen.
+	write(t, filepath.Join(filepath.Dir(s.game), "New One", "config", "a.txt"), "x")
+	if _, err := s.l.Import(context.Background(), "New One", minecraft.Target{}, quiet); err == nil {
+		t.Fatal("guessed a version")
+	}
+	if _, err := s.l.Import(context.Background(), "New One", minecraft.Target{Minecraft: "1.21.4", Loader: minecraft.Fabric}, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := s.l.Own.Load("New One"); p.LoaderVersion != "0.16.10" {
+		t.Fatal(p.LoaderVersion)
+	}
+
+	// A link to somewhere else stops it, and nothing half-copied stays.
+	bad := filepath.Join(filepath.Dir(s.game), "Bad")
+	write(t, filepath.Join(bad, "a.txt"), "x")
+	os.Symlink(s.base, filepath.Join(bad, "out"))
+	if _, err := s.l.Import(context.Background(), "Bad", minecraft.Target{Minecraft: "1.21.4", Loader: minecraft.Vanilla}, quiet); err == nil {
+		t.Fatal("copied through a link")
+	}
+	if _, err := s.l.Own.Load("Bad"); err == nil {
+		t.Fatal("left half an instance")
 	}
 }
 
