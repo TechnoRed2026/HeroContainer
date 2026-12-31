@@ -185,6 +185,9 @@ func Parse(command []string) (*Launch, error) {
 	return l, nil
 }
 
+// Token is the session Modrinth App gave this launch.
+func (l *Launch) Token() string { return value(l.Game, "--accessToken") }
+
 // Command is the Java argument list that starts the game without Modrinth's
 // waiting step. props are the settings Modrinth sent during that step, and
 // natives replaces Modrinth's shared natives folder, which the game writes to.

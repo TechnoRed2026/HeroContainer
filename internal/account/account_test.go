@@ -127,3 +127,32 @@ func TestRefusals(t *testing.T) {
 		t.Error("a wrong application ID was accepted")
 	}
 }
+
+func TestConfirmOwner(t *testing.T) {
+	s, w := newStore(t)
+	if _, err := s.Owner(); err != ErrNoOwner {
+		t.Fatal(err)
+	}
+	o, err := s.Confirm(context.Background(), "SECRET-SESSION")
+	if err != nil || o.Name != "Alex" {
+		t.Fatal(o, err)
+	}
+	if o, err = s.Owner(); err != nil || o.UUID != "abc" {
+		t.Fatal(o, err)
+	}
+	data, _ := os.ReadFile(s.ownerFile())
+	plain, _ := s.Open(data)
+	if bytes.Contains(data, []byte("Alex")) || bytes.Contains(plain, []byte("SECRET")) {
+		t.Fatal("stored in the open, or with the session")
+	}
+	if err := s.SignOut(); err != nil {
+		t.Fatal(err)
+	}
+	delete(w.Pages, mcProfile)
+	if _, err := s.Confirm(context.Background(), "x"); err == nil {
+		t.Fatal("confirmed an account without the game")
+	}
+	if _, err := s.Owner(); err != ErrNoOwner {
+		t.Fatal(err)
+	}
+}

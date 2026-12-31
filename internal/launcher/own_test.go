@@ -222,3 +222,33 @@ func TestReadableLog(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestOfflineNeedsAConfirmedOwner(t *testing.T) {
+	s, w := newOwn(t)
+	same := func(b []byte) ([]byte, error) { return b, nil }
+	s.l.Account.Protect, s.l.Account.Open = same, same
+	s.command[len(s.command)-1] = strings.Repeat("t", 40)
+	wrap := func() {
+		t.Helper()
+		if _, err := s.l.Wrap(context.Background(), s.command, s.game, Options{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	play := func() []string {
+		t.Helper()
+		if _, err := s.l.Play(context.Background(), "Mine"); err != nil {
+			t.Fatal(err)
+		}
+		return s.box.spec.Args
+	}
+	wrap() // Minecraft knows no such player: the launch works, nothing is unlocked
+	if !slices.Contains(play(), "--demo") {
+		t.Fatal("the full game without an owner")
+	}
+	w.Pages["https://api.minecraftservices.com/minecraft/profile"] = []byte(`{"id":"abc","name":"Alex"}`)
+	wrap()
+	args := play()
+	if slices.Contains(args, "--demo") || !slices.Contains(args, "Alex") || slices.Contains(args, strings.Repeat("t", 40)) {
+		t.Fatal(args)
+	}
+}

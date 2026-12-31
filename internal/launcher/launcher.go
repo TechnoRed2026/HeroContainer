@@ -244,6 +244,7 @@ func (l *Launcher) Wrap(ctx context.Context, command []string, cwd string, opt O
 			return -1, err
 		}
 		// The connection stays open, unused, until the game ends.
+		defer l.confirmOwner(launch.Token())()
 	}
 
 	return l.start(ctx, game{

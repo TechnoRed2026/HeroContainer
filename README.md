@@ -1,6 +1,6 @@
 <img src="assets/icon.png" width="96" alt="">
 
-# HeroContainer 0.9.2
+# HeroContainer 0.10.0
 
 A Minecraft Java launcher that runs the game and its mods inside a Windows AppContainer
 sandbox. It downloads Minecraft, Java and the mod loader itself, and finds mods, modpacks,
@@ -74,9 +74,15 @@ downloaded once also starts without internet.
 
 ## Your Minecraft account
 
-Without an account, Minecraft starts as its own free **demo**, also with mods.
+Until HeroContainer knows that you own Minecraft, it starts the game's own free **demo**.
 
-Signing in needs an application ID, which HeroContainer does not have yet. You set one up once:
+**Play offline (no key needed).** Modrinth App is signed in already. Set its Wrapper hook (see
+below) and press Play there once: HeroContainer asks Minecraft whose session that is, and
+remembers the name if the account owns the game. From then on the full game starts from
+HeroContainer, in singleplayer, with your own name and inventory. The session itself is not kept.
+Online servers need a real sign-in: start those games from Modrinth App, also in the sandbox.
+
+**Sign in here** also opens online servers, but needs an application ID that Mojang approved:
 
 1. Register an application in Microsoft Entra (account type: personal Microsoft accounts only)
    and allow public client flows under Authentication.

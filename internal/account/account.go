@@ -76,13 +76,19 @@ func (s *Store) save(a Account) error {
 	if err != nil {
 		return err
 	}
-	if data, err = s.Protect(data); err != nil {
+	return s.write(s.File, data)
+}
+
+// write encrypts data and replaces a file with it.
+func (s *Store) write(file string, data []byte) error {
+	data, err := s.Protect(data)
+	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.File), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(s.File), ".new-*")
+	f, err := os.CreateTemp(filepath.Dir(file), ".new-*")
 	if err != nil {
 		return err
 	}
@@ -91,16 +97,18 @@ func (s *Store) save(a Account) error {
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), s.File)
+	return os.Rename(f.Name(), file)
 }
 
-// SignOut forgets the account.
+// SignOut forgets the account and the confirmed owner.
 func (s *Store) SignOut() error {
-	err := os.Remove(s.File)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	var errs []error
+	for _, file := range []string{s.File, s.ownerFile()} {
+		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 var guid = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
@@ -287,19 +295,76 @@ func (s *Store) minecraft(ctx context.Context, t msTokens) (Account, error) {
 	if err != nil {
 		return Account{}, fmt.Errorf("sign in to Minecraft: %w", err)
 	}
-	var p struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	err = s.Web.Send(ctx, http.MethodGet, mcProfile, http.Header{"Authorization": {"Bearer " + mc.Token}}, nil, &p)
-	if download.IsNotFound(err) || (err == nil && p.ID == "") {
-		return Account{}, errors.New("this account does not own Minecraft Java Edition, or has no player name yet")
-	}
+	p, err := s.profile(ctx, mc.Token)
 	if err != nil {
-		return Account{}, fmt.Errorf("read your Minecraft profile: %w", err)
+		return Account{}, err
 	}
 	return Account{Refresh: t.Refresh, Token: mc.Token, Name: p.Name, UUID: p.ID, XUID: xuid(mc.Token),
 		Expires: time.Now().Add(time.Duration(mc.Expires) * time.Second)}, nil
+}
+
+type player struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// profile asks Minecraft who a token belongs to. Only an account that owns the
+// game has a profile.
+func (s *Store) profile(ctx context.Context, token string) (p player, err error) {
+	err = s.Web.Send(ctx, http.MethodGet, mcProfile, http.Header{"Authorization": {"Bearer " + token}}, nil, &p)
+	if download.IsNotFound(err) || (err == nil && (p.ID == "" || p.Name == "")) {
+		return p, errors.New("this account does not own Minecraft Java Edition, or has no player name yet")
+	}
+	if err != nil {
+		return p, fmt.Errorf("read your Minecraft profile: %w", err)
+	}
+	return p, nil
+}
+
+// Owner is a player who was confirmed to own Minecraft. It holds no login.
+type Owner struct {
+	Name    string    `json:"name"`
+	UUID    string    `json:"uuid"`
+	Checked time.Time `json:"checked"`
+}
+
+func (s *Store) ownerFile() string { return filepath.Join(filepath.Dir(s.File), "owner.bin") }
+
+// ErrNoOwner means that nobody was confirmed yet.
+var ErrNoOwner = errors.New("no owner of Minecraft was confirmed yet")
+
+// Owner reads who was confirmed.
+func (s *Store) Owner() (Owner, error) {
+	data, err := os.ReadFile(s.ownerFile())
+	if errors.Is(err, os.ErrNotExist) {
+		return Owner{}, ErrNoOwner
+	}
+	if err != nil {
+		return Owner{}, err
+	}
+	var o Owner
+	if data, err = s.Open(data); err == nil {
+		err = json.Unmarshal(data, &o)
+	}
+	if err != nil || o.Name == "" || o.UUID == "" {
+		return Owner{}, ErrNoOwner // confirming again repairs it
+	}
+	return o, nil
+}
+
+// Confirm asks Minecraft whether the player of a session owns the game and
+// remembers the name. The token is used for this one question and never kept.
+func (s *Store) Confirm(ctx context.Context, token string) (Owner, error) {
+	p, err := s.profile(ctx, token)
+	if err != nil {
+		return Owner{}, err
+	}
+	o := Owner{Name: p.Name, UUID: p.ID, Checked: time.Now()}
+	data, err := json.Marshal(o)
+	if err != nil {
+		return Owner{}, err
+	}
+	return o, s.write(s.ownerFile(), data)
 }
 
 // xuid reads the Xbox user number from Minecraft's token, for the game to use.

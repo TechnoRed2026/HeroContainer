@@ -46,18 +46,23 @@ type loginState struct {
 
 const webTimeout = 10 * time.Minute
 
-func (a *App) account(problem func(error)) string {
+// account is the player's name, and whether it can only play offline.
+func (a *App) account(problem func(error)) (name string, offline bool) {
 	if a.Launcher.Account == nil {
-		return ""
+		return "", false
 	}
 	who, err := a.Launcher.Account.Load()
-	if err != nil {
-		if !errors.Is(err, account.ErrSignedOut) {
-			problem(err)
-		}
-		return ""
+	if err == nil {
+		return who.Name, false
 	}
-	return who.Name
+	if !errors.Is(err, account.ErrSignedOut) {
+		problem(err)
+		return "", false
+	}
+	if o, err := a.Launcher.Account.Owner(); err == nil {
+		return o.Name, true
+	}
+	return "", false
 }
 
 // begin registers a job, unless one with that name is running.

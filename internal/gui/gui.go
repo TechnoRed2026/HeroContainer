@@ -130,6 +130,7 @@ type State struct {
 	Leftovers    int            `json:"leftovers"`
 	Test         testState      `json:"test"`
 	Account      string         `json:"account"` // the player's name, or ""
+	Offline      bool           `json:"offline"` // confirmed owner, but not signed in
 	ClientID     string         `json:"clientId"`
 	Login        loginState     `json:"login"`
 	ShowModrinth bool           `json:"showModrinth"`
@@ -184,7 +185,7 @@ func (a *App) State() State {
 		s.Profiles, err = a.Launcher.Profiles()
 		problem(err)
 	}
-	s.Account = a.account(problem)
+	s.Account, s.Offline = a.account(problem)
 	for name, j := range a.jobs {
 		if j.Pack {
 			j := *j

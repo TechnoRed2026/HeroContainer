@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"herocontainer/internal/account"
 	"herocontainer/internal/config"
@@ -186,8 +187,13 @@ func (l *Launcher) Play(ctx context.Context, name string) (int, error) {
 func (l *Launcher) player(ctx context.Context) (minecraft.Player, error) {
 	a, offline, err := l.Account.Fresh(ctx)
 	if errors.Is(err, account.ErrSignedOut) {
-		l.say("not signed in: starting Minecraft's demo")
-		return demo, nil
+		o, err := l.Account.Owner()
+		if err != nil {
+			l.say("not signed in: starting Minecraft's demo")
+			return demo, nil
+		}
+		l.say("playing offline as %s: online servers will not let you in", o.Name)
+		return minecraft.Player{Name: o.Name, UUID: o.UUID, Token: "0"}, nil
 	}
 	if err != nil {
 		return minecraft.Player{}, err
@@ -196,6 +202,37 @@ func (l *Launcher) player(ctx context.Context) (minecraft.Player, error) {
 		l.say("no connection to Microsoft: online servers will not let you in")
 	}
 	return minecraft.Player{Name: a.Name, UUID: a.UUID, Token: a.Token, XUID: a.XUID, ClientID: a.ClientID}, nil
+}
+
+// confirmOwner uses a launch by Modrinth App, which is signed in, to learn that
+// the user owns Minecraft. After that the full game also starts offline from
+// here. It runs beside the launch and never holds it up; the result waits for it.
+func (l *Launcher) confirmOwner(token string) (wait func()) {
+	if l.Account == nil || len(token) < 20 {
+		return func() {}
+	}
+	if o, err := l.Account.Owner(); err == nil && time.Since(o.Checked) < 7*24*time.Hour {
+		return func() {}
+	}
+	type answer struct {
+		owner account.Owner
+		err   error
+	}
+	done := make(chan answer, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	go func() {
+		o, err := l.Account.Confirm(ctx, token)
+		done <- answer{o, err}
+	}()
+	// Said at the end, because the game is writing to the same log until then.
+	return func() {
+		defer cancel()
+		if a := <-done; a.err != nil {
+			l.say("could not confirm that you own Minecraft: %v", a.err)
+		} else {
+			l.say("confirmed: %s owns Minecraft", a.owner.Name)
+		}
+	}
 }
 
 var demo = minecraft.Player{Name: "Player", UUID: "00000000000000000000000000000000", Token: "0", Demo: true}
