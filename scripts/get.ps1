@@ -2,8 +2,8 @@
 #
 #   git clone or one line (see the README), then:  scripts\get.ps1 [-Silent] [-FromSource]
 #
-# -Silent installs without asking and opens HeroContainer. -FromSource builds this
-# clone with Go instead of using the ready-made installer.
+# -Silent installs without asking and opens HeroContainer. -FromSource updates and
+# builds this clone with Go instead of using the ready-made installer.
 # Nothing is kept: the installer goes to a temporary folder that is deleted again.
 param([switch]$Silent, [switch]$FromSource)
 
@@ -26,6 +26,14 @@ function Get-HeroContainer([bool]$Silent, [bool]$FromSource, [string]$Root) {
 
     if ($FromSource) {
       if (-not (Get-Command go -ErrorAction SilentlyContinue)) { throw 'Go is needed to build from source: https://go.dev/dl/' }
+      if ((Test-Path (Join-Path $Root '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        $branch = git -C $Root rev-parse --abbrev-ref HEAD
+        Step "Getting the newest code ($branch)"
+        git -C $Root pull --quiet --ff-only origin $branch
+        if ($LASTEXITCODE -ne 0) { Write-Host '    That did not work, so the code you have now is built.' -ForegroundColor Yellow }
+      }
+      $code = Get-Content -Raw (Join-Path $Root 'internal/version/version.go')
+      if ($code -match 'Number = "([^"]+)"') { Step "Version $($Matches[1])" }
       Step 'Building from source, which takes a minute the first time'
       & (Join-Path $Root 'scripts/build.ps1') -Arch $arch
       Copy-Item (Join-Path $Root 'dist/HeroContainer-Setup.exe') $setup
